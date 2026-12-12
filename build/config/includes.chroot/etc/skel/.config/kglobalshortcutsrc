@@ -1,0 +1,8 @@
+[kwin]
+Overview=Meta+Tab,Meta+Tab,Conmutar la vista general
+Switch to Desktop 1=Ctrl+Alt+1,Ctrl+Alt+1,Cambiar al escritorio 1
+Switch to Desktop 2=Ctrl+Alt+2,Ctrl+Alt+2,Cambiar al escritorio 2
+Switch to Desktop 3=Ctrl+Alt+3,Ctrl+Alt+3,Cambiar al escritorio 3
+Switch to Desktop 4=Ctrl+Alt+4,Ctrl+Alt+4,Cambiar al escritorio 4
+Switch to Next Desktop=Ctrl+Meta+Right,Ctrl+Meta+Right,Cambiar al siguiente escritorio
+Switch to Previous Desktop=Ctrl+Meta+Left,Ctrl+Meta+Left,Cambiar al escritorio anterior

@@ -1,0 +1,7 @@
+PRETTY_NAME="SofIA"
+NAME="SofIA"
+VERSION_ID="12"
+VERSION="SofIA (base Linux 12)"
+VERSION_CODENAME=bookworm
+ID=debian
+IMAGE_ID=live

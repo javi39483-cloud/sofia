@@ -1,0 +1,4 @@
+#!/bin/sh
+# Sofia launcher wrapper (Task 4). Contract/code in sofia_launch.py.
+# Quoted "$@" forwards argv verbatim; python3 does JSON lookup + execvp.
+exec /usr/bin/python3 /usr/share/sofia/sofia_launch.py "$@"

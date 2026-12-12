@@ -1,0 +1,247 @@
+#!/bin/sh
+# Genesis first-boot install wizard (v1).
+#
+# Runs as root from genesis-install-wizard.service (Type=oneshot; SDDM
+# Requires= this unit, so SDDM waits for the wizard to finish), only when
+# genesis.install=1 is on the kernel cmdline and the marker is absent.
+# Asks for username, password (+ confirmation), language and timezone;
+# creates the account (sudo/audio/video, password via chpasswd), sets the
+# locale (register in /etc/locale.gen + locale-gen + update-locale) and
+# timezone (/etc/localtime symlink), rewrites SDDM autologin to the new
+# user, and writes /etc/genesis-installed. SDDM then starts and the
+# graphical session opens directly as the new user.
+#
+# Presentation (2026-12-10 graphical fix): the whiptail-on-tty1 console
+# proved invisible under QEMU/std-VGA (tty1 fbcon blanked while Plymouth
+# owned the display; dialogs never painted). Primary surface is now a
+# manually started Xorg on vt7 (:99) with openbox (if present) running
+# kdialog dialogs; the X server is killed (trap) before this script
+# exits so vt7/DRM are free for SDDM. If Xorg/kdialog are unavailable,
+# fall back to whiptail on tty1 with the console unblanked.
+#
+# Abort (Cancel/Esc at any step) exits 0 without writing the marker: the
+# boot continues as the stock live user and the wizard is offered again on
+# the next install-entry boot. Normal boot entries never reach this script
+# (unit ConditionKernelCommandLine gate), so no wizard ever appears there.
+set -u
+
+MARKER=/etc/genesis-installed
+[ -e "$MARKER" ] && exit 0
+grep -q 'genesis.install=1' /proc/cmdline 2>/dev/null || exit 0
+
+TITLE="SofIA - Instalacion"
+XORG_PID=""; OB_PID=""; RUNTIME=""
+
+cleanup_x() {
+  [ -n "$OB_PID" ] && kill "$OB_PID" 2>/dev/null
+  [ -n "$XORG_PID" ] && kill "$XORG_PID" 2>/dev/null
+  _i=0
+  while [ "$_i" -lt 5 ]; do
+    _alive=0
+    [ -n "$OB_PID" ] && kill -0 "$OB_PID" 2>/dev/null && _alive=1
+    [ -n "$XORG_PID" ] && kill -0 "$XORG_PID" 2>/dev/null && _alive=1
+    [ "$_alive" -eq 0 ] && break
+    sleep 1
+    _i=$((_i+1))
+  done
+  [ -n "$OB_PID" ] && kill -9 "$OB_PID" 2>/dev/null
+  [ -n "$XORG_PID" ] && kill -9 "$XORG_PID" 2>/dev/null
+  [ -n "$OB_PID" ] && wait "$OB_PID" 2>/dev/null
+  [ -n "$XORG_PID" ] && wait "$XORG_PID" 2>/dev/null
+  [ -n "$RUNTIME" ] && rm -rf "$RUNTIME" 2>/dev/null
+  return 0
+}
+trap cleanup_x EXIT
+trap 'cleanup_x; exit 0' INT TERM HUP
+
+start_graphical() {
+  command -v Xorg >/dev/null 2>&1 || return 1
+  command -v kdialog >/dev/null 2>&1 || return 1
+  command -v dbus-run-session >/dev/null 2>&1 || return 1
+  export DISPLAY=:99 HOME=/root QT_QPA_PLATFORM=xcb
+  RUNTIME=$(mktemp -d /run/genesis-wizard.XXXXXX 2>/dev/null) && export XDG_RUNTIME_DIR="$RUNTIME"
+  _try=0; _ok=0
+  while [ "$_try" -lt 3 ] && [ "$_ok" -eq 0 ]; do
+    _try=$((_try+1))
+    Xorg :99 -ac vt7 -nolisten tcp > "$RUNTIME/xorg.log" 2>&1 &
+    XORG_PID=$!
+    _i=0
+    while [ "$_i" -lt 25 ]; do
+      kill -0 "$XORG_PID" 2>/dev/null || break
+      if [ -S /tmp/.X11-unix/X99 ] && xset -display :99 q >/dev/null 2>&1; then
+        _ok=1; break
+      fi
+      _i=$((_i+1)); sleep 1
+    done
+    if [ "$_ok" -eq 0 ]; then
+      kill "$XORG_PID" 2>/dev/null; wait "$XORG_PID" 2>/dev/null; XORG_PID=""
+      sleep 5
+    fi
+  done
+  [ "$_ok" -eq 1 ] || return 1
+  if command -v openbox >/dev/null 2>&1; then
+    openbox > "$RUNTIME/openbox.log" 2>&1 &
+    OB_PID=$!
+    sleep 2
+  fi
+  return 0
+}
+
+BACKEND=tty
+if start_graphical; then
+  BACKEND=graphical
+else
+  cleanup_x; XORG_PID=""; OB_PID=""
+  # tty fallback: ensure the text console is bound, on vt1 and unblanked
+  chvt 1 2>/dev/null || true
+  [ -e /sys/class/vtconsole/vtcon1/bind ] && echo 1 > /sys/class/vtconsole/vtcon1/bind 2>/dev/null || true
+  setterm -blank 0 -powersave off -cursor on > /dev/tty1 2>/dev/null || true
+fi
+
+# --- dialog primitives: answer on stdout; nonzero return = cancel/abort ---
+ask_entry() { # $1 = prompt text
+  if [ "$BACKEND" = graphical ]; then
+    dbus-run-session -- kdialog --title "$TITLE" --inputbox "$1" 2>/dev/null
+  else
+    # fd-swap: whiptail paints UI on stdout, writes result to stderr; stdout
+    # must stay the tty (caller captures via pipe), stderr goes to the pipe.
+    whiptail --title "$TITLE" --inputbox "$1" 10 60 "" 3>&1 1>&2 2>&3 || return 1
+  fi
+}
+
+ask_password() { # $1 = prompt text (masked; never echoed)
+  if [ "$BACKEND" = graphical ]; then
+    dbus-run-session -- kdialog --title "$TITLE" --password "$1" 2>/dev/null
+  else
+    whiptail --title "$TITLE" --passwordbox "$1" 9 60 "" 3>&1 1>&2 2>&3 || return 1
+  fi
+}
+
+ask_list() { # $1 = prompt text; then tag/label pairs; first pair preselected
+  _p=$1; shift
+  if [ "$BACKEND" = graphical ]; then
+    if [ $# -lt 4 ] || [ $(( $# % 2 )) -ne 0 ]; then return 1; fi
+    _n=$#; _done=0
+    while [ "$_done" -lt "$_n" ]; do
+      _tag=$1; _lab=$2; shift 2
+      if [ "$_done" -eq 0 ]; then _st=on; else _st=off; fi
+      set -- "$@" "$_tag" "$_lab" "$_st"
+      _done=$((_done+2))
+    done
+    dbus-run-session -- kdialog --title "$TITLE" --radiolist "$_p" "$@" 2>/dev/null
+  else
+    whiptail --title "$TITLE" --menu "$_p" 15 60 $(($# / 2)) "$@" 3>&1 1>&2 2>&3 || return 1
+  fi
+}
+
+show_msg() { # $1 = message text (blocks until dismissed)
+  if [ "$BACKEND" = graphical ]; then
+    dbus-run-session -- kdialog --title "$TITLE" --msgbox "$1" 2>/dev/null || true
+  else
+    whiptail --title "$TITLE" --msgbox "$1" 9 60 || true
+  fi
+}
+
+# --- Username (sanitized: lowercase a-z0-9_- , must start with letter/_) ---
+NEWUSER=""
+while [ -z "$NEWUSER" ]; do
+  RAW=$(ask_entry "Nombre de usuario (solo minusculas, numeros, - y _; ej: marlon):") || exit 0
+  CAND=$(printf %s "$RAW" | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz' | tr -cd 'a-z0-9_-')
+  case "$CAND" in
+    root|nobody|daemon|bin|sys|sync|games|man|lp|mail|news|uucp|proxy|www-data|backup|list|irc|_apt|messagebus|polkitd|sshd|systemd-*)
+      show_msg "Ese nombre esta reservado. Elige otro nombre de usuario."
+      ;;
+    user)
+      _uid=$(id -u user 2>/dev/null || true)
+      if [ "$_uid" = "1000" ]; then
+        NEWUSER=$CAND
+      else
+        show_msg "Ese usuario ya existe. Elige otro nombre de usuario."
+      fi
+      ;;
+    [a-z_]*)
+      _uid=$(id -u "$CAND" 2>/dev/null || true)
+      if [ -n "$_uid" ] && [ "$_uid" -lt 1000 ] 2>/dev/null; then
+        show_msg "Ese nombre esta reservado. Elige otro nombre de usuario."
+      else
+        NEWUSER=$CAND
+      fi
+      ;;
+    *)
+      show_msg "Usuario no valido. Usa solo minusculas, numeros, - y _, empezando con letra o _."
+      ;;
+  esac
+done
+
+# --- Password (+ confirmation; never stored anywhere except /etc/shadow) ---
+PW1=""
+while :; do
+  PW1=$(ask_password "Contrasena para el usuario $NEWUSER:") || exit 0
+  [ -n "$PW1" ] || {
+    show_msg "La contrasena no puede estar vacia."
+    continue
+  }
+  PW2=$(ask_password "Confirma la contrasena:") || { unset PW1; exit 0; }
+  [ "$PW1" = "$PW2" ] && break
+  unset PW2
+  show_msg "Las contrasenas no coinciden. Intentalo de nuevo."
+done
+unset PW2
+
+# --- Language ---
+LANGSEL=$(ask_list "Idioma del sistema:" \
+  "es" "Espanol (es_ES.UTF-8)" \
+  "en" "English (en_US.UTF-8)") || { unset PW1; exit 0; }
+case "$LANGSEL" in
+  en) NEWLANG=en_US.UTF-8 ;;
+  *)  NEWLANG=es_ES.UTF-8 ;;
+esac
+
+# --- Timezone (first entry is the preselected default) ---
+NEWZONE=$(ask_list "Zona horaria:" \
+  "America/Guayaquil" "America/Guayaquil (por defecto)" \
+  "America/Bogota"    "America/Bogota" \
+  "America/Lima"      "America/Lima" \
+  "Europe/Madrid"     "Europe/Madrid" \
+  "Etc/UTC"           "Etc/UTC") || { unset PW1; exit 0; }
+[ -e "/usr/share/zoneinfo/$NEWZONE" ] || NEWZONE=Etc/UTC
+
+# --- Create the account (reuse it if it already exists, e.g. stock live user) ---
+if id "$NEWUSER" >/dev/null 2>&1; then
+  :
+else
+  useradd -m -s /bin/bash "$NEWUSER" || { show_msg "No se pudo crear la cuenta. Intentalo de nuevo o reinicia."; unset PW1; exit 0; }
+fi
+printf '%s:%s\n' "$NEWUSER" "$PW1" | chpasswd || { show_msg "No se pudo crear la cuenta. Intentalo de nuevo o reinicia."; unset PW1; exit 0; }
+unset PW1
+usermod -aG sudo,audio,video "$NEWUSER" || { show_msg "No se pudo terminar de configurar la cuenta. Intentalo de nuevo o reinicia."; exit 0; }
+
+# --- Locale + timezone ---
+# The image ships no generated locales (only C.utf8): register the chosen
+# one in locale.gen and generate it first, otherwise update-locale would
+# point /etc/default/locale at a nonexistent locale.
+grep -q "^${NEWLANG} " /etc/locale.gen 2>/dev/null || echo "${NEWLANG} UTF-8" >> /etc/locale.gen
+locale-gen "${NEWLANG}" >/dev/null 2>&1 || true
+update-locale LANG="$NEWLANG" || true
+ln -sf "/usr/share/zoneinfo/$NEWZONE" /etc/localtime || true
+timedatectl set-timezone "$NEWZONE" 2>/dev/null || true
+
+# --- SDDM autologin must target the new user from now on ---
+cat > /etc/sddm.conf.d/genesis.conf <<EOF
+[Autologin]
+User=$NEWUSER
+Session=genesis-x11
+Relogin=true
+EOF
+
+# --- Marker (no secrets in it) ---
+{
+  printf 'user=%s\n' "$NEWUSER"
+  printf 'lang=%s\n' "$NEWLANG"
+  printf 'timezone=%s\n' "$NEWZONE"
+  printf 'date=%s\n' "$(date -u +%FT%TZ)"
+} > "$MARKER"
+chmod 644 "$MARKER"
+
+show_msg "Usuario '$NEWUSER' creado correctamente. Al continuar iniciaras sesion con esta cuenta."
+exit 0

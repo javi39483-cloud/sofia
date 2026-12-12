@@ -1,0 +1,107 @@
+#!/bin/sh
+# Genesis defaults (0950): user folders, system mimeapps and desktop
+# shortcuts. Runs in the chroot at build time, after 0900-enable-sddm
+# (does not touch SDDM).
+# SINGLE SOURCE OF TRUTH: file contents (mimeapps.list, kioslaverc,
+# kdeglobals, user-dirs.dirs, plasma appletsrc) live in
+# config/includes.chroot/etc/skel/.config/ (system-wide mimeapps in
+# config/includes.chroot/etc/xdg/mimeapps.list), placed into the chroot
+# before hooks run. This hook only ensures the skel/home folder trees and
+# copies skel files into the pre-populated /home/user (uid 1000): at boot
+# live-config 0030-user-setup creates the user account and, if the home
+# already exists, adduser does NOT copy /etc/skel, so the image ships a
+# pre-populated home. The skel copy covers future accounts. (The former
+# /usr/local/bin/genesis-user-folders duplicate was removed; this hook is
+# the mechanism.)
+# Panel template provenance: plasma-org.kde.plasma.desktop-appletsrc is a
+# capture of a Plasma 5.27.5-generated file (bookworm). Regenerate it
+# after a Plasma major upgrade; Containments IDs 1/2/8 and AppletOrder
+# must move together (desktop folder=1, panel=2, systray=8).
+set -eu
+
+# --- /etc/skel folder tree (files ship in includes.chroot) ---
+for d in Documentos Descargas Imagenes Musica Videos Escritorio Templates Publico; do
+  mkdir -p "/etc/skel/$d"
+done
+mkdir -p /etc/skel/.config
+# Normalize modes (build copies from drvfs may carry 777): templates 644/755.
+chmod 755 /etc/skel/Documentos /etc/skel/Descargas /etc/skel/Imagenes /etc/skel/Musica /etc/skel/Videos /etc/skel/Escritorio /etc/skel/Templates /etc/skel/Publico /etc/skel/.config
+
+# --- /home/user pre-populated from /etc/skel ---
+for d in Documentos Descargas Imagenes Musica Videos Escritorio Desktop Templates Publico; do
+  mkdir -p "/home/user/$d"
+done
+mkdir -p /home/user/.config
+for f in .bashrc .profile .bash_logout; do
+  if [ -f "/etc/skel/$f" ]; then
+    cp -f "/etc/skel/$f" "/home/user/$f"
+  fi
+done
+cp -f /etc/skel/.config/mimeapps.list /home/user/.config/mimeapps.list
+cp -f /etc/skel/.config/user-dirs.dirs /home/user/.config/user-dirs.dirs
+cp -f /etc/skel/.config/kioslaverc /home/user/.config/kioslaverc
+cp -f /etc/skel/.config/kdeglobals /home/user/.config/kdeglobals
+cp -f /etc/skel/.config/kwinrc /home/user/.config/kwinrc
+cp -f /etc/skel/.config/kglobalshortcutsrc /home/user/.config/kglobalshortcutsrc
+cp -f /etc/skel/.config/plasma-org.kde.plasma.desktop-appletsrc /home/user/.config/plasma-org.kde.plasma.desktop-appletsrc
+cp -f /etc/skel/.config/plasmashellrc /home/user/.config/plasmashellrc
+# Mask GNOME Software autostart: its window raising itself over the clean
+# desktop minutes after boot (catalog download) breaks the first impression.
+mkdir -p /etc/skel/.config/autostart /home/user/.config/autostart
+cp -f /etc/skel/.config/autostart/org.gnome.Software.desktop /home/user/.config/autostart/org.gnome.Software.desktop
+# Normalize modes (drvfs copies may carry 777): configs 644 everywhere.
+chmod 644 /etc/skel/.config/mimeapps.list /etc/skel/.config/user-dirs.dirs /etc/skel/.config/kioslaverc /etc/skel/.config/kdeglobals /etc/skel/.config/kwinrc /etc/skel/.config/kglobalshortcutsrc /etc/skel/.config/plasma-org.kde.plasma.desktop-appletsrc /etc/skel/.config/plasmashellrc /etc/skel/.config/autostart/org.gnome.Software.desktop
+chmod 644 /home/user/.config/mimeapps.list /home/user/.config/user-dirs.dirs /home/user/.config/kioslaverc /home/user/.config/kdeglobals /home/user/.config/kwinrc /home/user/.config/kglobalshortcutsrc /home/user/.config/plasma-org.kde.plasma.desktop-appletsrc /home/user/.config/plasmashellrc /home/user/.config/autostart/org.gnome.Software.desktop
+chmod 644 /etc/xdg/mimeapps.list
+# Rename Name=/Name[es]= ONLY in [Desktop Entry] (first occurrence each);
+# used on desktop copies only, source apps stay untouched.
+rename_entry_label() {
+  _f="$1"; _lbl="$2"
+  awk -v lbl="$_lbl" '
+    /^\[/ { inentry = ($0 == "[Desktop Entry]") }
+    inentry && !done_name && /^Name=/ { print "Name=" lbl; done_name=1; next }
+    inentry && !done_es && /^Name\[es\]=/ { print "Name[es]=" lbl; done_es=1; next }
+    { print }
+  ' "$_f" > "$_f.tmp" && mv "$_f.tmp" "$_f"
+  chmod 755 "$_f"  # awk tmp defaults to 644; keep shortcut trusted (+x)
+}
+# --- Minimal desktop: exactly 4 shortcuts (2026-12-11) ---
+# Papelera, Mi PC (Dolphin), IA (sofia-gemini), Navegador (Firefox ESR).
+# Desktop copies ONLY: apps remain installed, in the menu and in the
+# panel pins (skel appletsrc icontasks launchers unchanged). Labels are
+# renamed on desktop copies only; source Name/Exec/Icon are intact
+# (IA still Exec=firefox-esr https://gemini.google.com/app,
+# Icon=sofia-gemini; Mi PC still the org.kde.dolphin launcher).
+# Trash mechanism: Plasma 5.27 folder view has NO native trash config
+# (org.kde.desktopcontainment main.xml General entries verified in the
+# shipped chroot: url/arrangement/sort/iconSize/... -- no trash key) and
+# no org.kde.trash.desktop ships in /usr/share/applications, so Papelera
+# is our own sofia-trash.desktop copy (Exec=dolphin trash:/,
+# Icon=user-trash). It renders once, with no native duplicate.
+mkdir -p /etc/skel/Escritorio
+for app in org.kde.dolphin.desktop firefox-esr.desktop sofia-gemini.desktop sofia-trash.desktop; do
+  src="/usr/share/applications/$app"
+  if [ -f "$src" ]; then
+    cp -f "$src" "/home/user/Escritorio/$app"
+    cp -f "$src" "/home/user/Desktop/$app"
+    cp -f "$src" "/etc/skel/Escritorio/$app"
+    # Without +x, Plasma shows the shortcuts as untrusted ("!" badge).
+    chmod 755 "/home/user/Escritorio/$app" "/home/user/Desktop/$app" "/etc/skel/Escritorio/$app"
+  else
+    echo "W: missing app desktop file: $app" >&2
+  fi
+done
+for d in "/home/user/Escritorio" "/home/user/Desktop" "/etc/skel/Escritorio"; do
+  if [ -f "$d/org.kde.dolphin.desktop" ]; then rename_entry_label "$d/org.kde.dolphin.desktop" "Mi PC"; fi
+  if [ -f "$d/firefox-esr.desktop" ]; then rename_entry_label "$d/firefox-esr.desktop" "Navegador"; fi
+  if [ -f "$d/sofia-gemini.desktop" ]; then rename_entry_label "$d/sofia-gemini.desktop" "IA"; fi
+done
+# rename_entry_label rewrites via a 644 tmp file: re-apply +x AFTER renaming
+# (else Plasma folder view renders the renamed shortcuts untrusted "!").
+for d in "/home/user/Escritorio" "/home/user/Desktop" "/etc/skel/Escritorio"; do
+  for app in org.kde.dolphin.desktop firefox-esr.desktop sofia-gemini.desktop; do
+    if [ -f "$d/$app" ]; then chmod 755 "$d/$app"; fi
+  done
+done
+chmod -R a+rX /home/user || echo "W: chmod defaults failed" >&2
+chown -R 1000:1000 /home/user

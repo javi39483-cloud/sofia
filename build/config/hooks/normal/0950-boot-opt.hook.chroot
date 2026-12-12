@@ -1,0 +1,27 @@
+#!/bin/sh
+# Genesis boot optimization (2026-12-09). Runs inside the build chroot.
+# - Embeds Plymouth into the initramfs when the package is present
+#   (skips gracefully otherwise).
+# - Adds a minimal known-good SDDM greeter option (Numlock=on, a stable
+#   [General] key in SDDM 0.19). Autologin stays in
+#   /etc/sddm.conf.d/genesis.conf, untouched.
+# - Masks: NONE. Evaluated against the baseline serial gap analysis:
+#   * NetworkManager-wait-online / ModemManager: not in the image
+#     (networking is ifupdown; no network-online stall in the gaps).
+#   * man-db/apt/fstrim timers: timers do not block boot; not masked.
+#   * live-config.service dominates the gaps but must run (creates the
+#     live user and applies live config; masking breaks the session).
+set -eu
+
+if command -v plymouthd >/dev/null 2>&1 || dpkg -s plymouth >/dev/null 2>&1; then
+    echo "genesis boot-opt: plymouth present, rebuilding initramfs"
+    update-initramfs -u || echo "W: genesis boot-opt: update-initramfs failed (continuing)"
+else
+    echo "genesis boot-opt: plymouth absent, skipping initramfs rebuild"
+fi
+
+mkdir -p /etc/sddm/sddm.conf.d
+cat > /etc/sddm/sddm.conf.d/10-genesis.conf <<'GENEOF'
+[General]
+Numlock=on
+GENEOF

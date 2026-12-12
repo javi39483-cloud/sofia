@@ -1,0 +1,15 @@
+#!/bin/sh
+# Genesis install wizard (0970): enable the pre-SDDM graphical first-boot wizard
+# and normalize modes (build copies from drvfs may carry 777). Symlinks
+# cannot be created in the source tree on drvfs/NTFS, so the enable symlink
+# is materialized here inside the chroot (same pattern as 0900-enable-sddm).
+set -eu
+for _b in /usr/bin/kdialog /usr/bin/openbox /usr/bin/Xorg /usr/bin/dbus-run-session /usr/bin/xset; do
+    test -x "$_b" || { echo "E: 0970-genesis-install-wizard: required binary missing: $_b" >&2; exit 1; }
+done
+chmod 755 /usr/local/bin/genesis-firstboot
+chmod 644 /etc/systemd/system/genesis-install-wizard.service
+chmod 644 /etc/systemd/system/sddm.service.d/genesis-install.conf
+chmod 644 /etc/sddm.conf.d/genesis.conf
+mkdir -p /etc/systemd/system/multi-user.target.wants
+ln -sf /etc/systemd/system/genesis-install-wizard.service /etc/systemd/system/multi-user.target.wants/genesis-install-wizard.service

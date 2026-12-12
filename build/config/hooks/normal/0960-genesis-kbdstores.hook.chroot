@@ -1,0 +1,73 @@
+#!/bin/sh
+# Genesis keyboard + stores (2026-12-09). Runs inside the build chroot.
+# - Generates the es_ES.UTF-8 locale (the `locales` package is pinned in
+#   genesis.list.chroot; without it the image had no /etc/locale.gen and
+#   no /etc/default/locale, and the Plasma keyboard-layout applet raised
+#   its "KeyboardLayout" error popup at login).
+# - Canonicalizes keyboard-configuration to pc105/es and re-asserts
+#   /etc/default/keyboard (also shipped in includes.chroot/etc/default/).
+# - Registers the Flathub remote (--system) so Discover/GNOME Software
+#   Flatpak backends are useful on first boot. Guarded by command -v.
+# Does not touch SDDM (0900) or the skel/home defaults (0950).
+set -eu
+
+if command -v locale-gen >/dev/null 2>&1; then
+  # Core base (2026-12-10): register BOTH es_ES.UTF-8 and en_US.UTF-8.
+  # Stock locale.gen ships both lines COMMENTED; the old grep matched the
+  # commented line and never appended, so nothing was generated (audit:
+  # zero active lines, only C.utf8 compiled). Uncomment in place, append
+  # only if the locale is absent entirely, then generate both.
+  for loc in es_ES.UTF-8 en_US.UTF-8; do
+    if [ -f /etc/locale.gen ]; then
+      if grep -q "^# *$loc UTF-8" /etc/locale.gen; then
+        sed -i "s/^# *$loc UTF-8/$loc UTF-8/" /etc/locale.gen
+      elif ! grep -q "^$loc " /etc/locale.gen; then
+        echo "$loc UTF-8" >> /etc/locale.gen
+      fi
+    fi
+  done
+  locale-gen es_ES.UTF-8 en_US.UTF-8 || echo "W: genesis kbdstores: locale-gen failed (continuing)"
+else
+  echo "W: genesis kbdstores: locale-gen absent, skipping locale generation" >&2
+fi
+printf 'LANG=es_ES.UTF-8\nLANGUAGE=es_ES:es\n' > /etc/default/locale
+
+if command -v dpkg-reconfigure >/dev/null 2>&1 && dpkg -s keyboard-configuration >/dev/null 2>&1; then
+  if command -v debconf-set-selections >/dev/null 2>&1; then
+    printf '%s\n' \
+      "keyboard-configuration keyboard-configuration/xkb-keymap-model select pc105" \
+      "keyboard-configuration keyboard-configuration/xkb-keymap-layout select es" \
+      "keyboard-configuration keyboard-configuration/xkb-keymap-variant select" \
+      "keyboard-configuration keyboard-configuration/xkb-options select" \
+      | debconf-set-selections || echo "W: genesis kbdstores: debconf preseed failed (continuing)"
+  fi
+  dpkg-reconfigure -f noninteractive keyboard-configuration || echo "W: genesis kbdstores: dpkg-reconfigure keyboard-configuration failed (continuing)"
+else
+  echo "W: genesis kbdstores: keyboard-configuration absent, skipping reconfigure" >&2
+fi
+# Shipped defaults win over package defaults (us): enforce final state.
+if [ -f /etc/default/keyboard ]; then
+  sed -i 's/^XKBMODEL=.*/XKBMODEL="pc105"/' /etc/default/keyboard
+  sed -i 's/^XKBLAYOUT=.*/XKBLAYOUT="es"/' /etc/default/keyboard
+  sed -i 's/^XKBOPTIONS=.*/XKBOPTIONS=""/' /etc/default/keyboard
+fi
+
+if command -v flatpak >/dev/null 2>&1; then
+  # NOTE: bookworm flatpak 1.14.10 remote-add has no --if-not-exist option
+  # (verified in build chroot: "error: Unknown option --if-not-exist").
+  # Fresh build chroots never already have the remote, so plain add is fine.
+  flatpak remote-add --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo || echo "W: genesis kbdstores: flatpak remote-add failed (continuing)"
+  flatpak remote-list --system || echo "W: genesis kbdstores: flatpak remote-list failed (continuing)"
+else
+  echo "W: genesis kbdstores: flatpak absent, skipping Flathub remote" >&2
+fi
+# Pre-populate AppStream metadata from the apt DEP-11 lists already in
+# the chroot, so Discover/GNOME Software render on first open without a
+# network refresh (first-open refresh was the observed exit path: both
+# stores opened, then closed unaided once refresh/download ended).
+if command -v appstreamcli >/dev/null 2>&1; then
+  appstreamcli refresh --force || echo "W: genesis kbdstores: appstreamcli refresh failed (continuing)"
+else
+  echo "W: genesis kbdstores: appstreamcli absent, skipping metadata refresh" >&2
+fi
+echo "genesis kbdstores: locale/keyboard/flathub/appstream defaults applied"

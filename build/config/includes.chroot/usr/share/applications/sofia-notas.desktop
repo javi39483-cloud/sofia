@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Notas
+Name[es]=Notas
+Comment=Nota simple de SofIA, guardada en Documentos/notas.txt
+Comment[es]=Nota simple de SofIA, guardada en Documentos/notas.txt
+Exec=/usr/bin/sofia-shell /usr/share/sofia/apps/notas.qml
+Icon=sofia-notas
+Terminal=false
+Categories=Utility;
+StartupNotify=true

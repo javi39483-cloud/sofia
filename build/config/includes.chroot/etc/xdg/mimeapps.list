@@ -1,0 +1,5 @@
+[Default Applications]
+inode/directory=org.kde.dolphin.desktop
+text/plain=org.kde.kate.desktop
+image/jpeg=org.kde.gwenview.desktop
+image/png=org.kde.gwenview.desktop

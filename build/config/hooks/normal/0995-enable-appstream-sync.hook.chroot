@@ -1,0 +1,20 @@
+#!/bin/sh
+# Genesis: enable the first-boot AppStream sync oneshot (2026-12-10).
+# live-build cleans the apt lists (incl. DEP-11) and the catalog
+# timestamps are build-time, so without this GNOME Software's
+# first-open refresh ("Descargando catalogo de software") takes
+# minutes and category cards sit at "..." loading. The oneshot
+# (etc/systemd/system/sofia-appstream-sync.service) runs as root
+# after network-online: apt-get update (triggers the apt
+# Post-Invoke appstream refresh --source=os) + flatpak update
+# --system --appstream, then marks itself done. In the live
+# session /var/lib is ephemeral, so it re-runs each boot (cheap,
+# background); on an installed system it runs once.
+set -eu
+if [ -f /etc/systemd/system/sofia-appstream-sync.service ]; then
+  systemctl enable sofia-appstream-sync.service || echo "W: genesis appstream-sync: systemctl enable failed" >&2
+  ls -l /etc/systemd/system/multi-user.target.wants/sofia-appstream-sync.service || echo "W: genesis appstream-sync: enable symlink missing" >&2
+else
+  echo "W: genesis appstream-sync: service file missing, skipping enable" >&2
+fi
+exit 0

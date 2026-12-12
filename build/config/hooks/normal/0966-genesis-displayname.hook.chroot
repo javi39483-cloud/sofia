@@ -1,0 +1,13 @@
+#!/bin/sh
+# Genesis display name (0966): enable genesis-displayname.service, which
+# sets the live user's GECOS to "Sofia" after live-config creates the
+# account and before the display manager starts the session (so the
+# Kickoff header shows "Sofia", not "Debian Live user"). The unix user
+# name stays "user" (home paths unchanged). Symlinks cannot be shipped
+# from the drvfs source tree, so the enable symlink is materialized
+# here in the chroot (same pattern as 0970).
+set -eu
+test -x /usr/sbin/usermod || test -x /usr/bin/usermod || { echo "E: 0966-genesis-displayname: usermod missing" >&2; exit 1; }
+chmod 644 /etc/systemd/system/genesis-displayname.service
+mkdir -p /etc/systemd/system/multi-user.target.wants
+ln -sf /etc/systemd/system/genesis-displayname.service /etc/systemd/system/multi-user.target.wants/genesis-displayname.service

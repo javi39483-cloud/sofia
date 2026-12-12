@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Controladores
+Name[es]=Controladores
+Comment=Detectar hardware y drivers (solo lectura, no instala solo)
+Comment[es]=Detectar hardware y drivers (solo lectura, no instala solo)
+Exec=/usr/local/bin/genesis-drivers
+Icon=preferences-system
+Terminal=true
+Categories=System;Utility;
+StartupNotify=true

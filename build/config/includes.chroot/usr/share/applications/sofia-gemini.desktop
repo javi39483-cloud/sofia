@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Gemini IA
+Name[es]=Gemini IA
+Comment=Gemini en el navegador (asistente local de SofIA pronto)
+Comment[es]=Gemini en el navegador (asistente local de SofIA pronto)
+Exec=firefox-esr https://gemini.google.com/app
+Icon=sofia-gemini
+Terminal=false
+Categories=Network;Utility;
+StartupNotify=true

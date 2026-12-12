@@ -1,0 +1,12 @@
+[Unit]
+Description=Genesis timezone fix (wizard marker zone, else Etc/UTC live default)
+After=live-config.service
+Before=display-manager.service sddm.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/genesis-tzfix
+
+[Install]
+WantedBy=multi-user.target

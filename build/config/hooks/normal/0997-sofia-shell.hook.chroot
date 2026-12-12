@@ -1,0 +1,63 @@
+#!/bin/sh
+# Genesis/Sofia Task 5: build the Sofia Shell Qt5 host binary in the
+# bookworm chroot and verify the shipped QML + desktop entry.
+# Sources ship via includes.chroot at /usr/share/sofia/shell/{main.cpp,
+# main.qml,README.md}; Task 4 hook 0996 already generated apps.json.
+# Build-time packages (g++, qtbase5-dev, qtdeclarative5-dev from
+# official bookworm) are purged in this same hook, so they never ship:
+# the binary links only the Qt5 runtime Plasma already carries.
+set -eu
+SRC=/usr/share/sofia/shell/main.cpp
+QML=/usr/share/sofia/shell/main.qml
+OUT=/usr/bin/sofia-shell
+for f in "$SRC" "$QML" /usr/share/applications/sofia-shell.desktop /usr/share/sofia/apps.json; do
+  if [ ! -f "$f" ]; then
+    echo "E: genesis shell: required file missing: $f" >&2
+    exit 1
+  fi
+done
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends g++ qtbase5-dev qtdeclarative5-dev
+
+WORK=$(mktemp -d)
+cp "$SRC" "$WORK/main.cpp"
+cd "$WORK"
+MOC=$(command -v moc || echo /usr/lib/qt5/bin/moc)
+# moc needs the Qt include paths or it finds no QObject subclass.
+QTINC=/usr/include/x86_64-linux-gnu/qt5
+"$MOC" -I$QTINC -I$QTINC/QtCore -I$QTINC/QtGui -I$QTINC/QtQml -I$QTINC/QtQuick main.cpp -o main.moc
+test -s main.moc
+g++ -O2 -std=c++17 -fPIC \
+  -I/usr/include/x86_64-linux-gnu/qt5 \
+  -I/usr/include/x86_64-linux-gnu/qt5/QtCore \
+  -I/usr/include/x86_64-linux-gnu/qt5/QtGui \
+  -I/usr/include/x86_64-linux-gnu/qt5/QtQml \
+  -I/usr/include/x86_64-linux-gnu/qt5/QtQuick \
+  main.cpp -o "$OUT" \
+  -lQt5Qml -lQt5Quick -lQt5Gui -lQt5Core
+chmod 755 "$OUT"
+cd /
+rm -rf "$WORK"
+
+apt-get purge -y -qq g++ qtbase5-dev qtdeclarative5-dev >/dev/null 2>&1 || true
+apt-get autoremove -y -qq --purge >/dev/null 2>&1 || true
+apt-get clean >/dev/null 2>&1 || true
+
+if [ ! -x "$OUT" ]; then
+  echo "E: genesis shell: $OUT missing after build" >&2
+  exit 1
+fi
+if ldd "$OUT" 2>/dev/null | grep -qi qt6; then
+  echo "E: genesis shell: Qt6 leaked into $OUT" >&2
+  ldd "$OUT" >&2
+  exit 1
+fi
+if dpkg-query -W -f='${Status}' g++ 2>/dev/null | grep -q "install ok installed"; then
+  echo "E: genesis shell: g++ still installed after purge" >&2
+  exit 1
+fi
+echo "genesis shell: sofia-shell built (Qt5 runtime only, build deps purged)"
+ldd "$OUT" | grep -E 'Qt5(Qml|Quick|Gui|Core)' || true
+exit 0

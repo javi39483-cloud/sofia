@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Sofia desktop organizer (local, deterministic - NOT generative AI).
+
+Groups loose .desktop launchers on the XDG Desktop directory into
+category folders (Spanish names: Red, Oficina, Sistema, Utilidades,
+...). Category source: /usr/share/sofia/apps.json (Task 4 model),
+falling back to the entry's own Categories= key.
+
+Idempotency (Task 6/7 guard): if there are no loose launchers and
+category folders already exist, it reports "ya está organizado" and
+moves/copies NOTHING. It never copies system launchers into the
+desktop. A loose launcher whose destination already exists is left
+in place and reported by name (never silently skipped).
+
+Desktop dir resolution (read-only): xdg-user-dir DESKTOP if present,
+else XDG_DESKTOP_DIR from ~/.config/user-dirs.dirs, else ~/Desktop,
+else ~/Escritorio.
+
+The shell shows a confirmation dialog before launching this script;
+this script itself never prompts. Real AI organisation with OpenCode
+arrives in Task 12; until then this is an honest rule-based grouping.
+The result is reported with kdialog when available, else stdout.
+"""
+import configparser
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+MODEL = "/usr/share/sofia/apps.json"
+
+CATEGORY_LABELS = [
+    ("Network", "Red"),
+    ("Office", "Oficina"),
+    ("System", "Sistema"),
+    ("Settings", "Ajustes"),
+    ("Utility", "Utilidades"),
+    ("Graphics", "Gr\u00e1ficos"),
+    ("AudioVideo", "Multimedia"),
+    ("Development", "Desarrollo"),
+    ("Education", "Educaci\u00f3n"),
+    ("Game", "Juegos"),
+]
+LABEL_SET = {label for _, label in CATEGORY_LABELS} | {"Otros"}
+
+
+def desktop_dir():
+    exe = shutil.which("xdg-user-dir")
+    if exe:
+        try:
+            out = subprocess.run(
+                [exe, "DESKTOP"], capture_output=True, text=True, timeout=5
+            ).stdout.strip()
+            if out and os.path.isdir(out):
+                return out
+        except Exception:
+            pass
+    try:
+        with open(os.path.join(HOME, ".config", "user-dirs.dirs"),
+                  encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("XDG_DESKTOP_DIR="):
+                    value = line.split("=", 1)[1].strip().strip('"')
+                    value = value.replace("$HOME", HOME)
+                    if value and os.path.isdir(value):
+                        return value
+    except Exception:
+        pass
+    for cand in (os.path.join(HOME, "Desktop"),
+                 os.path.join(HOME, "Escritorio")):
+        if os.path.isdir(cand):
+            return cand
+    return os.path.join(HOME, "Desktop")
+
+
+def category_label(categories):
+    for key, label in CATEGORY_LABELS:
+        if key in categories:
+            return label
+    return "Otros"
+
+
+def model_categories():
+    mapping = {}
+    try:
+        with open(MODEL, encoding="utf-8") as fh:
+            model = json.load(fh)
+        for app in model.get("apps", []):
+            mapping[app.get("id", "")] = app.get("categories", []) or []
+    except Exception:
+        pass
+    return mapping
+
+
+def entry_categories(path, mapping):
+    stem = os.path.splitext(os.path.basename(path))[0]
+    if stem in mapping:
+        return mapping[stem]
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.optionxform = str
+    try:
+        parser.read(path, encoding="utf-8")
+        raw = parser.get("Desktop Entry", "Categories", fallback="")
+    except Exception:
+        return []
+    return [c for c in raw.split(";") if c]
+
+
+def report(message, lines):
+    text = message + ("\n" + "\n".join(lines) if lines else "")
+    print(text)
+    if shutil.which("kdialog"):
+        subprocess.run(
+            ["kdialog", "--title", "Ordenar escritorio", "--msgbox", text],
+            stderr=subprocess.DEVNULL,
+        )
+
+
+def main():
+    desktop = desktop_dir()
+    os.makedirs(desktop, exist_ok=True)
+    mapping = model_categories()
+    names = sorted(os.listdir(desktop))
+    loose = [
+        os.path.join(desktop, name)
+        for name in names
+        if name.endswith(".desktop")
+        and os.path.isfile(os.path.join(desktop, name))
+    ]
+    category_dirs = [
+        name for name in names
+        if name in LABEL_SET and os.path.isdir(os.path.join(desktop, name))
+    ]
+
+    if not loose:
+        # Idempotency guard: already organized (or empty) -> move/copy
+        # nothing, create nothing, and never seed system launchers.
+        if category_dirs:
+            report(
+                "El escritorio ya est\u00e1 organizado: no hay accesos "
+                "sueltos que mover. No se movi\u00f3 nada.",
+                [],
+            )
+        else:
+            report(
+                "No hay accesos sueltos en el escritorio: nada que "
+                "organizar. No se movi\u00f3 nada.",
+                [],
+            )
+        return 0
+
+    moved = []
+    skipped = []
+    folders = {}
+    for path in loose:
+        label = category_label(entry_categories(path, mapping))
+        dest_dir = os.path.join(desktop, label)
+        os.makedirs(dest_dir, exist_ok=True)
+        dest = os.path.join(dest_dir, os.path.basename(path))
+        if os.path.exists(dest):
+            # Reported, not silently skipped; the loose file stays.
+            skipped.append(os.path.basename(path))
+            continue
+        shutil.move(path, dest)
+        moved.append((os.path.basename(path), label))
+        folders[label] = folders.get(label, 0) + 1
+    lines = ["%s -> %s/" % (name, label) for name, label in moved]
+    lines += ["omitido (ya existe en destino): %s" % name for name in skipped]
+    msg = (
+        "Escritorio ordenado: %d acceso(s) movido(s) en %d carpeta(s)."
+        % (len(moved), len(folders))
+    )
+    if skipped:
+        msg += " %d omitido(s) porque ya exist\u00edan en destino." % len(skipped)
+    report(msg, lines)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

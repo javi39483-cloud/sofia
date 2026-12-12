@@ -1,0 +1,13 @@
+[Unit]
+Description=Set live user display name (GECOS) to SofIA
+After=live-config.service
+Before=display-manager.service sddm.service
+ConditionPathExists=/etc/passwd
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c "id user >/dev/null 2>&1 && usermod -c SofIA user 2>/dev/null || true"
+
+[Install]
+WantedBy=multi-user.target

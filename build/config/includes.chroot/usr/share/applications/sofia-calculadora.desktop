@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Calculadora
+Name[es]=Calculadora
+Comment=Calculadora básica de SofIA (+ − × ÷, teclado y botones)
+Comment[es]=Calculadora básica de SofIA (+ − × ÷, teclado y botones)
+Exec=/usr/bin/sofia-shell /usr/share/sofia/apps/calculadora.qml
+Icon=sofia-calculadora
+Terminal=false
+Categories=Utility;
+StartupNotify=true

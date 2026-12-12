@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=SofIA Wayland (legacy, requiere DRM)
+Exec=/usr/bin/genesis-session
+TryExec=/usr/bin/genesis-session
+Type=Application
+DesktopNames=Genesis

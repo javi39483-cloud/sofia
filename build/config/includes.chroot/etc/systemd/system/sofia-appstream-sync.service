@@ -1,0 +1,13 @@
+[Unit]
+Description=Sofia first-boot AppStream sync (Debian catalog + Flathub) for GNOME Software
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/var/lib/sofia/appstream-sync.done
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'timeout 600 apt-get update && timeout 600 flatpak update --system --appstream && mkdir -p /var/lib/sofia && touch /var/lib/sofia/appstream-sync.done'
+
+[Install]
+WantedBy=multi-user.target

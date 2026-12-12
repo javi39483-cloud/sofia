@@ -1,0 +1,94 @@
+#!/bin/sh
+# Sofia visual layer (2026-12-10), runs in build chroot after 0950 hooks.
+# - Plymouth theme "sofia" (two-step clone of stock spinner): copy the
+#   spinner frame PNGs shipped by plymouth-themes into the sofia theme
+#   dir (watermark.png/sofia-logo.png/background.png + sofia.plymouth
+#   ship in includes.chroot), set it default, rebuild initramfs.
+#   All guarded: missing plymouth/theme -> loud warning, build continues
+#   (boot-opt hook 0950 keeps its graceful-skip behaviour).
+# - Sanity-check shipped Sofia assets/launchers (loud warnings only).
+set -eu
+
+SOFIA_THEME=/usr/share/plymouth/themes/sofia
+SPINNER_THEME=/usr/share/plymouth/themes/spinner
+
+if [ -d "$SOFIA_THEME" ] && [ -f "$SOFIA_THEME/sofia.plymouth" ] && [ -d "$SPINNER_THEME" ]; then
+    cp -f "$SPINNER_THEME"/*.png "$SOFIA_THEME"/ || echo "W: sofia-visual: copying spinner frames failed" >&2
+    # Our watermark/background must win over any same-named spinner file.
+    # (spinner ships no watermark.png in bookworm; cp above is safe.)
+    chmod 644 "$SOFIA_THEME"/*.png "$SOFIA_THEME"/*.plymouth 2>/dev/null || true
+    if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+        plymouth-set-default-theme sofia || echo "W: sofia-visual: plymouth-set-default-theme failed" >&2
+    else
+        echo "W: sofia-visual: plymouth-set-default-theme absent" >&2
+    fi
+    if command -v update-initramfs >/dev/null 2>&1; then
+        echo "genesis sofia-visual: plymouth theme sofia set, rebuilding initramfs"
+        update-initramfs -u || echo "W: sofia-visual: update-initramfs failed (continuing)" >&2
+    fi
+else
+    echo "W: sofia-visual: sofia/spinner plymouth theme dir missing, skipping" >&2
+fi
+
+for f in /usr/share/wallpapers/sofia/contents/images/1920x1080.png \
+         /usr/share/applications/sofia-gemini.desktop \
+         /usr/share/icons/hicolor/512x512/apps/sofia-gemini.png \
+         /etc/skel/.config/kdeglobals; do
+    if [ ! -f "$f" ]; then
+        echo "W: sofia-visual: missing shipped file: $f" >&2
+    fi
+done
+# Wallpaper visibility (logoE binding): the shipped skel desktop
+# containment [1] does not bind on first Plasma start (fresh activity
+# is generated, containment recreated - see SESSION mediawidget
+# rounds), so its [Wallpaper] Image=sofia path is ignored and the
+# recreated containment falls back to the org.kde.image plugin
+# default (empty -> Next package). Make the E wallpaper the default
+# at BOTH layers: (1) plugin kcfg Image default -> sofia file;
+# (2) overwrite the Next package size images with the Sofia scene,
+# so any Next-package resolution also renders the E artwork.
+SOFIA_WP=/usr/share/wallpapers/sofia/contents/images/1920x1080.png
+IMG_KCFG=/usr/share/plasma/wallpapers/org.kde.image/contents/config/main.xml
+if [ -f "$SOFIA_WP" ] && [ -f "$IMG_KCFG" ]; then
+    awk -v wp="$SOFIA_WP" '
+      /<entry name="Image"/ { inimg = 1 }
+      inimg && !done && /<default>[^<]*<\/default>/ {
+        sub(/<default>[^<]*<\/default>/, "<default>" wp "</default>"); done = 1 }
+      { print }
+    ' "$IMG_KCFG" > "$IMG_KCFG.tmp" && mv "$IMG_KCFG.tmp" "$IMG_KCFG" \
+      || echo "W: sofia-visual: wallpaper default kcfg edit failed" >&2
+    grep -A2 'entry name="Image"' "$IMG_KCFG" | grep -q "$SOFIA_WP" \
+      || echo "W: sofia-visual: wallpaper default not set in kcfg" >&2
+else
+    echo "W: sofia-visual: wallpaper/kcfg missing, skipping default override" >&2
+fi
+if [ -f "$SOFIA_WP" ] && [ -d /usr/share/wallpapers/Next/contents/images ]; then
+    for img in /usr/share/wallpapers/Next/contents/images/*.png; do
+        cp -f "$SOFIA_WP" "$img" || echo "W: sofia-visual: Next overwrite failed: $img" >&2
+    done
+    echo "genesis sofia-visual: Next default images replaced with Sofia E wallpaper"
+else
+    echo "W: sofia-visual: Next wallpaper dir missing, skipping overwrite" >&2
+fi
+chmod 644 /usr/share/applications/sofia-gemini.desktop 2>/dev/null || true
+# Single settings entry (2026-12-10): the standalone "Acerca de Sofia"
+# shortcut was removed; the only settings entry is the stock
+# systemsettings.desktop ("Preferencias del sistema"). Put the Sofia
+# logo icon on it (Icon line only; Exec stays the stock systemsettings).
+if [ -f /usr/share/applications/systemsettings.desktop ]; then
+    sed -i 's|^Icon=preferences-system$|Icon=sofia|' /usr/share/applications/systemsettings.desktop || echo "W: sofia-visual: systemsettings icon sed failed" >&2
+    chmod 644 /usr/share/applications/systemsettings.desktop 2>/dev/null || true
+else
+    echo "W: sofia-visual: systemsettings.desktop missing, skipping icon sed" >&2
+fi
+# Desktop copies (hook 0950 copied systemsettings.desktop into the
+# pre-populated home BEFORE the system-file sed above): apply the same
+# Icon= line there too, or the desktop "Preferencias del sistema"
+# shortcut keeps the stock sliders icon while the menu entry shows Sofia.
+for f in /home/user/Escritorio/systemsettings.desktop /home/user/Desktop/systemsettings.desktop; do
+    if [ -f "$f" ]; then
+        sed -i 's|^Icon=preferences-system$|Icon=sofia|' "$f" || echo "W: sofia-visual: home systemsettings icon sed failed: $f" >&2
+        chmod 755 "$f" 2>/dev/null || true
+        chown 1000:1000 "$f" 2>/dev/null || true
+    fi
+done

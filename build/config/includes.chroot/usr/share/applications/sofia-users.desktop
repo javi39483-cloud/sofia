@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Usuarios
+Name[es]=Usuarios
+Comment=Crear y administrar cuentas de usuario
+Comment[es]=Crear y administrar cuentas de usuario
+Exec=systemsettings kcm_users
+Icon=preferences-system-users
+Terminal=false
+Categories=System;Settings;
+StartupNotify=true

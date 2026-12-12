@@ -1,0 +1,8 @@
+[KDE]
+SingleClick=false
+
+[General]
+ColorScheme=Sofia
+
+[Icons]
+Theme=breeze-dark

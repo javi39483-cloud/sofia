@@ -1,0 +1,28 @@
+#!/bin/sh
+# Genesis graphical session (X11). Corrected 2026-12-08.
+# The previous version forced Plasma-Wayland, which requires a DRM device
+# (/dev/dri/card0). In QEMU there is no DRM device, so kwin_wayland died with
+# "No suitable DRM devices have been found" and the session looped forever
+# (12 attempts + systemd Restart=on-failure): permanent black screen.
+# Plasma on X11 (Xorg via SDDM) needs no DRM and paints on std VGA.
+export XDG_SESSION_TYPE=x11
+unset WAYLAND_DISPLAY
+export QT_QPA_PLATFORM=xcb
+: "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
+export XDG_RUNTIME_DIR
+mkdir -p "$XDG_RUNTIME_DIR"
+
+# Wait (bounded) for the X display socket created by SDDM's Xorg.
+i=0
+while [ $i -lt 30 ]; do
+  [ -S "/tmp/.X11-unix/X0" ] && break
+  i=$((i + 1))
+  sleep 1
+done
+
+# Go straight to Plasma X11. No xterm/konsole fallback: the user must never
+# land on a stray terminal (reported defect 2026-12-09). If startplasma-x11
+# exits, SDDM (Relogin=true) recycles the session instead. The code after the
+# exec was dead anyway (exec replaces this shell; it only ran if the binary
+# was missing).
+exec /usr/bin/startplasma-x11

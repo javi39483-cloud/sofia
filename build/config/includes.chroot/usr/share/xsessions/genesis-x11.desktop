@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=SofIA X11
+Comment=SofIA Plasma session on X11 (default; no DRM required)
+Exec=/usr/bin/genesis-session
+TryExec=/usr/bin/genesis-session
+Type=Application
+DesktopNames=Genesis X11

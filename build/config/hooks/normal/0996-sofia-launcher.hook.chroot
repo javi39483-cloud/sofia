@@ -1,0 +1,37 @@
+#!/bin/sh
+# Genesis/Sofia Task 4: generate the build-time apps model and verify
+# the launcher is installed. The generator + launcher python ship via
+# includes.chroot (/usr/share/sofia/... and /usr/local/bin/sofia-launch,
+# the same single-source includes pattern as genesis-drivers/tzfix).
+# 0995 is taken by sofia-appstream-sync, hence 0996.
+set -eu
+GEN=/usr/share/sofia/tools/generate_apps_model.py
+OUT=/usr/share/sofia/apps.json
+if [ ! -f "$GEN" ]; then
+  echo "E: genesis launcher: generator missing at $GEN" >&2
+  exit 1
+fi
+python3 "$GEN" /usr/share/applications "$OUT"
+chmod 644 "$OUT"
+python3 - "$OUT" <<'PYEOF'
+import json, sys
+model = json.load(open(sys.argv[1], encoding="utf-8"))
+ids = {a["id"] for a in model["apps"]}
+print("genesis launcher: apps.json count=%d" % model["count"])
+if model["count"] < 1:
+    print("E: genesis launcher: apps.json empty", file=sys.stderr)
+    sys.exit(1)
+for need in ("firefox-esr", "dolphin", "discover"):
+    # discover ships as org.kde.discover.desktop -> id org.kde.discover
+    ok = need in ids or any(need in i for i in ids)
+    print("genesis launcher: entry %s %s" % (need, "OK" if ok else "MISSING"))
+    if not ok:
+        print("E: genesis launcher: expected app missing: %s" % need, file=sys.stderr)
+        sys.exit(1)
+PYEOF
+if [ ! -x /usr/local/bin/sofia-launch ]; then
+  echo "E: genesis launcher: /usr/local/bin/sofia-launch missing or not executable" >&2
+  exit 1
+fi
+echo "genesis launcher: sofia-launch present, apps.json generated"
+exit 0

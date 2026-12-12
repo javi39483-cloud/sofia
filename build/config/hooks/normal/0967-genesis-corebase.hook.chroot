@@ -1,0 +1,24 @@
+#!/bin/sh
+# Genesis core base (2026-12-10). Runs in the build chroot.
+# - chmod 755 /usr/local/bin/genesis-drivers (drvfs copies may lose +x;
+#   ships via includes.chroot, content single-sourced there).
+# - Default timezone America/Guayaquil (user's region; wizard still
+#   offers alternatives, System Settings can change it after).
+#   /etc/localtime as symlink created here (drvfs cannot ship symlinks
+#   reliably); guarded on the zoneinfo file existing.
+# Does not touch SDDM, skel (0950) or locales (0960).
+set -eu
+
+if [ -f /usr/local/bin/genesis-drivers ]; then
+  chmod 755 /usr/local/bin/genesis-drivers
+else
+  echo "W: genesis corebase: genesis-drivers missing, skipping chmod" >&2
+fi
+
+if [ -f /usr/share/zoneinfo/America/Guayaquil ]; then
+  ln -sf /usr/share/zoneinfo/America/Guayaquil /etc/localtime
+  printf 'America/Guayaquil\n' > /etc/timezone
+else
+  echo "W: genesis corebase: zoneinfo America/Guayaquil missing, timezone left default" >&2
+fi
+echo "genesis corebase: drivers script + timezone defaults applied"

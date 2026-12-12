@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Reloj
+Name[es]=Reloj
+Comment=Reloj de SofIA con la hora local y la fecha en español
+Comment[es]=Reloj de SofIA con la hora local y la fecha en español
+Exec=/usr/bin/sofia-shell /usr/share/sofia/apps/reloj.qml
+Icon=sofia-reloj
+Terminal=false
+Categories=Utility;
+StartupNotify=true

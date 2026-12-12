@@ -1,0 +1,20 @@
+[Unit]
+Description=SofIA graphical session (X11, autologin on tty7)
+After=live-config.service systemd-user-sessions.service dbus.service
+
+[Service]
+User=user
+Group=user
+TTYPath=/dev/tty7
+TTYReset=yes
+TTYVHangup=yes
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+PAMName=login
+ExecStart=/usr/bin/genesis-session
+# No restart loop: a session that cannot paint must surface, not recycle forever.
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Papelera
+Name[es]=Papelera
+Comment=Trash / papelera del sistema
+Comment[es]=Papelera del sistema
+Exec=dolphin trash:/
+Icon=user-trash
+Terminal=false
+Categories=System;Utility;
+StartupNotify=true

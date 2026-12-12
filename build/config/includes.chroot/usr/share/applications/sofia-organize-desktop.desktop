@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Ordenar escritorio (local)
+Name[es]=Ordenar escritorio (local)
+Comment=Agrupa los accesos del escritorio por categoría (regla local)
+Comment[es]=Agrupa los accesos del escritorio por categoría (regla local)
+Exec=/usr/local/bin/sofia-organize-desktop
+Icon=view-sort-ascending
+Terminal=false
+Categories=Utility;
+StartupNotify=true

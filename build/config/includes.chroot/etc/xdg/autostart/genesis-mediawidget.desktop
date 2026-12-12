@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Exec=/usr/local/bin/genesis-mediawidget
+Hidden=false
+NoDisplay=true
+OnlyShowIn=KDE;
+X-GNOME-Autostart-enabled=true
+Name=SofIA Media Widget
+Comment=Coloca el widget de medios del escritorio (una vez por sesion)

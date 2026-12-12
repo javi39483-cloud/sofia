@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=YouTube
+Name[es]=YouTube
+Comment=YouTube en el navegador
+Comment[es]=YouTube en el navegador
+Exec=firefox-esr https://www.youtube.com
+Icon=sofia-youtube
+Terminal=false
+Categories=Network;Utility;
+StartupNotify=true

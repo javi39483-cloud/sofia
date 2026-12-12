@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SofIA
+Name[es]=SofIA
+Comment=Inicio SofIA: buscar y abrir aplicaciones, panel rápido
+Comment[es]=Inicio SofIA: buscar y abrir aplicaciones, panel rápido
+Exec=/usr/bin/sofia-shell
+Icon=sofia
+Terminal=false
+Categories=Utility;System;
+StartupNotify=true

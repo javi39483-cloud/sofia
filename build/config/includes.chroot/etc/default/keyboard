@@ -1,0 +1,7 @@
+# KEYBOARD CONFIGURATION FILE
+# Genesis default (es-ES), see 0960-genesis-kbdstores hook.
+XKBMODEL="pc105"
+XKBLAYOUT="es"
+XKBVARIANT=""
+XKBOPTIONS=""
+BACKSPACE="guess"

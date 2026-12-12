@@ -1,0 +1,125 @@
+#!/bin/sh
+# Genesis desktop widgets placer (session autostart).
+# Stock desktop applets cannot be pre-seeded via skel appletsrc: Plasma
+# drops desktop applets in a fresh home (activity mismatch; guest
+# experiments 2026-12-10, see SESSION.md Core base). This script lets
+# Plasma generate its own appletsrc/activity first, then inserts any
+# missing desktop widgets into that live desktop containment, relaunches
+# plasmashell once, and collapses the media widget to the compact tile.
+# Widgets ensured (exactly one each on the desktop):
+#   - org.kde.plasma.mediacontroller (top-right, 920,20,340,130)
+#   - org.kde.plasma.digitalclock    (top-center, 552,16,176,80; the
+#     176x80 size is the authentic captured geometry, see
+#     corebase-captured-appletsrc.txt Applet-20 at 1280x800; position
+#     follows the media widget's tuned-placement precedent)
+# Idempotent: widgets already present are left alone (media only gets
+# collapsed); the python inserter also re-checks the desktop section
+# before adding, so a profile can never gain a duplicate.
+# Shipped via /etc/xdg/autostart/genesis-mediawidget.desktop.
+set -u
+LOG="$HOME/.cache/genesis-mediawidget.log"
+mkdir -p "$(dirname "$LOG")" 2>/dev/null
+log() { echo "[genesis-mediawidget] $*" >>"$LOG" 2>/dev/null; }
+export DISPLAY=${DISPLAY:-:0}
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+export DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}
+APPLETSRC="$HOME/.config/plasma-org.kde.plasma.desktop-appletsrc"
+
+wait_shell() {
+  i=0
+  while [ "$i" -lt 30 ]; do
+    qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript 'print("MW_PONG")' >/dev/null 2>&1 && return 0
+    sleep 2
+    i=$((i + 1))
+  done
+  return 1
+}
+js() { qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$1" 2>/dev/null; }
+COUNT_MEDIA_JS='var d=desktopsForActivity(currentActivity());print("MW_COUNT:"+d[0].widgets("org.kde.plasma.mediacontroller").length)'
+COUNT_CLOCK_JS='var d=desktopsForActivity(currentActivity());print("MW_CLOCKCOUNT:"+d[0].widgets("org.kde.plasma.digitalclock").length)'
+COLLAPSE_JS='var d=desktopsForActivity(currentActivity());var ws=d[0].widgets("org.kde.plasma.mediacontroller");for(var i=0;i<ws.length;i++){ws[i].expanded=false;}print("MW_COLLAPSED")'
+
+count_of() {
+  # $1 = JS snippet, $2 = marker prefix before the number
+  v=$(js "$1" | tr -d '\r' | sed -n "s/.*$2:\\([0-9][0-9]*\\).*/\\1/p" | head -n 1)
+  case "$v" in
+    '' | *[!0-9]*) v=0 ;;
+  esac
+  echo "$v"
+}
+
+if ! wait_shell; then
+  log "plasmashell D-Bus never answered; exit"
+  exit 0
+fi
+MCNT=$(count_of "$COUNT_MEDIA_JS" MW_COUNT)
+CCNT=$(count_of "$COUNT_CLOCK_JS" MW_CLOCKCOUNT)
+if [ "$MCNT" -ge 1 ] && [ "$CCNT" -ge 1 ]; then
+  js "$COLLAPSE_JS" >/dev/null
+  log "widgets present (media=$MCNT clock=$CCNT); collapsed media; exit"
+  exit 0
+fi
+
+NEED_MEDIA=0; [ "$MCNT" -ge 1 ] || NEED_MEDIA=1
+NEED_CLOCK=0; [ "$CCNT" -ge 1 ] || NEED_CLOCK=1
+log "widgets missing (media=$MCNT clock=$CCNT need_media=$NEED_MEDIA need_clock=$NEED_CLOCK): TERM plasmashell, insert into live appletsrc, relaunch"
+pkill -TERM plasmashell 2>/dev/null
+sleep 4
+python3 - "$APPLETSRC" "$NEED_MEDIA" "$NEED_CLOCK" >>"$LOG" 2>&1 <<'PYEOF'
+#!/usr/bin/env python3
+import re, sys
+p, need_media, need_clock = sys.argv[1], sys.argv[2], sys.argv[3]
+t = open(p).read()
+
+def desktop_span(txt):
+    m = re.search(r"\[Containments\]\[(\d+)\]\n[^\[]*?plugin=org\.kde\.plasma\.folder", txt, re.S)
+    if not m:
+        return None, None, None
+    cid = m.group(1)
+    start = m.start()
+    nxt = re.search(r"\n\[Containments\]\[\d+\]\n", txt[start + 1:])
+    end = (start + 1 + nxt.start()) if nxt else len(txt)
+    return cid, start, end
+
+def ensure(txt, plugin, geom):
+    cid, start, end = desktop_span(txt)
+    if cid is None:
+        print("MWADD_FAIL no folder containment for %s" % plugin)
+        sys.exit(1)
+    if ("plugin=%s" % plugin) in txt[start:end]:
+        print("MWADD already present cid=%s plugin=%s" % (cid, plugin))
+        return txt
+    ids = [int(x) for x in re.findall(r"\[Containments\]\[%s\]\[Applets\]\[(\d+)\]" % cid, txt)]
+    aid = (max(ids) + 1) if ids else 16
+    block = "\n[Containments][%s][Applets][%d]\nimmutability=1\nplugin=%s\n" % (cid, aid, plugin)
+    txt = txt[:end] + block + txt[end:]
+    entry = "Applet-%d:%s,0;" % (aid, geom)
+    for key in ("ItemGeometries-1280x800", "ItemGeometriesHorizontal"):
+        pat = re.compile(r"(%s=)([^\n]*)" % key)
+        mm = pat.search(txt)
+        if mm:
+            val = re.sub(r"Applet-%d:[^;]*;" % aid, "", mm.group(2))
+            txt = pat.sub(lambda _: key + "=" + val + entry, txt, count=1)
+        else:
+            txt = re.sub(r"(\[Containments\]\[%s\]\n)" % cid, r"\g<1>%s=%s\n" % (key, entry), txt, count=1)
+    print("MWADD_DONE cid=%s aid=%d plugin=%s" % (cid, aid, plugin))
+    return txt
+
+if need_media == "1":
+    t = ensure(t, "org.kde.plasma.mediacontroller", "920,20,340,130")
+if need_clock == "1":
+    t = ensure(t, "org.kde.plasma.digitalclock", "552,16,176,80")
+open(p, "w").write(t)
+print("MWADD_ALL_DONE")
+PYEOF
+# Always relaunch the shell, whatever happened above.
+setsid nohup plasmashell >/dev/null 2>&1 </dev/null &
+sleep 2
+if wait_shell; then
+  sleep 3
+  js "$COLLAPSE_JS" >/dev/null
+  log "relaunched plasmashell; media collapsed"
+else
+  log "WARNING: plasmashell did not answer after relaunch"
+fi
+exit 0

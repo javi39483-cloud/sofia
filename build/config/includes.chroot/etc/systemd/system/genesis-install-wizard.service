@@ -1,0 +1,22 @@
+[Unit]
+Description=SofIA first-boot install wizard (graphical, pre-SDDM)
+ConditionKernelCommandLine=genesis.install=1
+ConditionPathExists=!/etc/genesis-installed
+After=live-config.service systemd-udevd.service
+Before=sddm.service display-manager.service
+Conflicts=getty@tty1.service getty@tty7.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=0
+Environment=TERM=linux DISPLAY=:99 HOME=/root
+ExecStartPre=-/usr/bin/plymouth quit
+ExecStart=/usr/local/bin/genesis-firstboot
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+
+[Install]
+WantedBy=multi-user.target

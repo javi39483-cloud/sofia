@@ -1,0 +1,28 @@
+#!/bin/sh
+# Genesis timezone fix (oneshot, genesis-tzfix.service).
+# live-config rewrites /etc/localtime to Etc/UTC at every live boot,
+# undoing the image-shipped America/Guayaquil link (hook 0967). This
+# helper runs after live-config and before the display manager:
+#   - wizard marker /etc/genesis-installed present with a valid
+#     timezone=<zone> line -> apply that zone (installed user);
+#   - otherwise -> Etc/UTC (honest live-session default).
+# The marker is the boot-time source of truth for the installed
+# system: a later Settings change persists in-session but the marker
+# zone is re-applied at next boot (documented in SESSION.md).
+# Invalid/pathological zone values are ignored (falls back to UTC).
+set -u
+MARKER=/etc/genesis-installed
+ZONE=Etc/UTC
+if [ -f "$MARKER" ]; then
+  mz=$(sed -n 's/^timezone=//p' "$MARKER" 2>/dev/null | head -n 1 | tr -d '\r')
+  case "$mz" in
+    '' | /* | *'..'* | *[!A-Za-z0-9_./+-]*) mz= ;;
+  esac
+  if [ -n "$mz" ] && [ -f "/usr/share/zoneinfo/$mz" ]; then
+    ZONE=$mz
+  fi
+fi
+[ -f "/usr/share/zoneinfo/$ZONE" ] || exit 0
+ln -sf "/usr/share/zoneinfo/$ZONE" /etc/localtime 2>/dev/null || true
+printf '%s\n' "$ZONE" > /etc/timezone 2>/dev/null || true
+exit 0

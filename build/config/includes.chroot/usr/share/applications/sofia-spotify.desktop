@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Spotify (web)
+Name[es]=Spotify (web)
+Comment=Spotify en el navegador
+Comment[es]=Spotify en el navegador
+Exec=firefox-esr https://open.spotify.com
+Icon=sofia-spotify
+Terminal=false
+Categories=Network;Utility;
+StartupNotify=true

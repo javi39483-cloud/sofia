@@ -1,0 +1,50 @@
+#!/bin/sh
+# Genesis/Sofia Task 6/7: verify the own-apps + theme layer shipped via
+# includes.chroot (Reloj / Calculadora / Notas QML, their .desktop
+# entries, Sofia tile icons, Sofia color scheme). Loud fail: a missing
+# piece must never ship silently.
+set -eu
+
+fail() { echo "E: genesis sofia-apps: $1" >&2; exit 1; }
+
+for f in \
+  /usr/share/sofia/apps/reloj.qml \
+  /usr/share/sofia/apps/calculadora.qml \
+  /usr/share/sofia/apps/notas.qml \
+  /usr/share/applications/sofia-reloj.desktop \
+  /usr/share/applications/sofia-calculadora.desktop \
+  /usr/share/applications/sofia-notas.desktop \
+  /usr/share/color-schemes/Sofia.colors \
+  /usr/share/icons/hicolor/48x48/apps/sofia-reloj.png \
+  /usr/share/icons/hicolor/48x48/apps/sofia-calculadora.png \
+  /usr/share/icons/hicolor/48x48/apps/sofia-notas.png \
+  /usr/share/icons/hicolor/512x512/apps/sofia-reloj.png \
+  /usr/share/icons/hicolor/512x512/apps/sofia-calculadora.png \
+  /usr/share/icons/hicolor/512x512/apps/sofia-notas.png; do
+  [ -f "$f" ] || fail "missing shipped file: $f"
+done
+
+for app in reloj calculadora notas; do
+  grep -q "^Exec=/usr/bin/sofia-shell /usr/share/sofia/apps/$app.qml" \
+    "/usr/share/applications/sofia-$app.desktop" \
+    || fail "bad Exec in sofia-$app.desktop"
+  grep -q "^Icon=sofia-$app\$" \
+    "/usr/share/applications/sofia-$app.desktop" \
+    || fail "bad Icon in sofia-$app.desktop"
+done
+
+grep -q "^ColorScheme=Sofia" /etc/skel/.config/kdeglobals \
+  || fail "skel kdeglobals does not select ColorScheme=Sofia"
+if grep -q "Meta+S" /etc/skel/.config/kglobalshortcutsrc; then
+  fail "dead Meta+S binding still in skel kglobalshortcutsrc"
+fi
+chmod 644 /usr/share/color-schemes/Sofia.colors \
+  /usr/share/sofia/apps/reloj.qml \
+  /usr/share/sofia/apps/calculadora.qml \
+  /usr/share/sofia/apps/notas.qml \
+  /usr/share/applications/sofia-reloj.desktop \
+  /usr/share/applications/sofia-calculadora.desktop \
+  /usr/share/applications/sofia-notas.desktop 2>/dev/null || true
+
+echo "genesis sofia-apps: Reloj/Calculadora/Notas + Sofia.colors + tile icons verified"
+exit 0

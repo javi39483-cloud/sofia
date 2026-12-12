@@ -1,0 +1,18 @@
+#!/bin/sh
+# Genesis corebase close-out (2026-12-11). Runs in the build chroot.
+# - chmod 755 the session widget placer + tzfix helper (drvfs copies
+#   may lose +x; contents single-sourced in includes.chroot).
+# - Enable genesis-tzfix.service (marker-driven timezone oneshot,
+#   After=live-config Before=display-manager): symlinks cannot be
+#   shipped from the drvfs source tree, so the enable symlink is
+#   materialized here (same pattern as 0966/0970).
+# Hard-fails if a shipped file is missing (build defect, not runtime).
+set -eu
+for f in /usr/local/bin/genesis-mediawidget /usr/local/bin/genesis-tzfix /etc/systemd/system/genesis-tzfix.service; do
+  test -f "$f" || { echo "E: 0968-genesis-corebase2: missing shipped file $f" >&2; exit 1; }
+done
+chmod 755 /usr/local/bin/genesis-mediawidget /usr/local/bin/genesis-tzfix
+chmod 644 /etc/systemd/system/genesis-tzfix.service
+mkdir -p /etc/systemd/system/multi-user.target.wants
+ln -sf /etc/systemd/system/genesis-tzfix.service /etc/systemd/system/multi-user.target.wants/genesis-tzfix.service
+echo "genesis corebase2: placer chmod + tzfix service enabled"

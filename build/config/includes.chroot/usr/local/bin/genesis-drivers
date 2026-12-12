@@ -1,0 +1,127 @@
+#!/bin/sh
+# Sofia driver detector (2026-12-10, core base round). READ-ONLY:
+# lists detected hardware classes, checks which free Debian bookworm
+# tools/stacks are present, and prints the exact suggested install
+# commands for whatever is missing. NEVER installs anything itself:
+# every suggested command is printed for the user to run consciously.
+# Heuristics are labelled as such; a missing class here means "the
+# tool/stack that would serve it is not installed", not a proof that
+# the kernel lacks a driver (most hardware works via the kernel +
+# Mesa/ALSA stacks already in the image).
+set -u
+
+echo "=== SofIA - Controladores (deteccion, solo lectura) ==="
+echo "Fecha: $(date '+%Y-%m-%d %H:%M %Z' 2>/dev/null || echo '?')"
+echo "Kernel: $(uname -srm 2>/dev/null || echo '?')"
+echo
+
+have() { command -v "$1" >/dev/null 2>&1; }
+pkg_ok() { dpkg -s "$1" >/dev/null 2>&1; }
+
+echo "--- Discos ---"
+if have lsblk; then
+  lsblk -o NAME,SIZE,TYPE,MODEL 2>/dev/null | head -n 20
+else
+  echo "lsblk no disponible (paquete util-linux; viene en la base)."
+fi
+echo
+
+echo "--- PCI ---"
+if have lspci; then
+  lspci 2>/dev/null | head -n 25
+else
+  echo "lspci no disponible (pciutils ausente)."
+  ls /sys/bus/pci/devices 2>/dev/null | head -n 10 | sed 's/^/pci sysfs: /'
+fi
+echo
+
+echo "--- USB ---"
+if have lsusb; then
+  lsusb 2>/dev/null | head -n 20
+else
+  echo "lsusb no disponible (usbutils ausente)."
+  ls /sys/bus/usb/devices 2>/dev/null | head -n 10 | sed 's/^/usb sysfs: /'
+fi
+echo
+
+echo "--- Red ---"
+for n in /sys/class/net/*; do
+  [ -e "$n" ] || continue
+  echo "net: $(basename "$n") estado=$(cat "$n/operstate" 2>/dev/null || echo '?')"
+done
+if have rfkill; then
+  rfkill list 2>/dev/null | head -n 10
+fi
+echo
+
+echo "--- Audio (ALSA / PulseAudio) ---"
+audio_ok=0
+if have aplay; then
+  echo "aplay (alsa-utils): presente"
+  aplay -l 2>&1 | head -n 8
+  case "$(aplay -l 2>/dev/null | head -n 3)" in
+    *card\ *) audio_ok=1 ;;
+  esac
+else
+  echo "aplay: AUSENTE (alsa-utils)"
+fi
+if have pactl; then
+  echo "pactl (pulseaudio-utils): presente"
+  pactl info 2>/dev/null | grep -E 'Server String|Default Sink|Default Source' | head -n 5
+  if pactl info >/dev/null 2>&1; then audio_ok=1; fi
+else
+  echo "pactl: AUSENTE (pulseaudio-utils)"
+fi
+if pkg_ok pavucontrol; then
+  echo "pavucontrol: presente (mezclador grafico)"
+else
+  echo "pavucontrol: AUSENTE"
+fi
+if [ "$audio_ok" -eq 1 ]; then
+  echo "Audio: pila activa (HEURISTICA: hay tarjeta/sink o el servidor responde)."
+else
+  echo "Audio: NO detectado (HEURISTICA: sin tarjeta ALSA ni sink PulseAudio)."
+fi
+echo
+
+echo "--- Firmware libre ---"
+if pkg_ok firmware-linux-free; then
+  echo "firmware-linux-free: presente (incluido en la imagen SofIA)"
+else
+  echo "firmware-linux-free: AUSENTE"
+fi
+fwcount=$(ls /lib/firmware 2>/dev/null | wc -l)
+echo "Ficheros en /lib/firmware: $fwcount (aprox.)"
+echo
+
+echo "--- Resumen: que falta y el comando exacto (no se instala nada solo) ---"
+missing=0
+if ! have aplay || ! have pactl || ! pkg_ok pavucontrol || ! pkg_ok pulseaudio; then
+  echo "FALTA pila de audio completa (incluye el servidor pulseaudio):"
+  echo "  sudo apt install alsa-utils pulseaudio pulseaudio-utils pavucontrol"
+  missing=1
+fi
+if ! have lspci || ! have lsusb; then
+  echo "FALTAN herramientas de deteccion de hardware:"
+  echo "  sudo apt install pciutils usbutils"
+  missing=1
+fi
+if ! pkg_ok firmware-linux-free; then
+  echo "FALTA firmware libre:"
+  echo "  sudo apt install firmware-linux-free"
+  missing=1
+fi
+echo "Nota WiFi/firmware propietario: el paquete linux-firmware vive en el"
+echo "componente non-free-firmware, que SofIA NO habilita por defecto"
+echo "(licencias). Si un dispositivo WiFi concreto no funciona, habilita"
+echo "el componente en /etc/apt/sources.list.d/debian.sources y luego:"
+echo "  sudo apt install linux-firmware"
+echo "Los drivers .exe de Windows nunca se usan en Linux; cada aparato"
+echo "usa el driver del kernel Linux o se marca como sin soporte Linux."
+if [ "$missing" -eq 0 ]; then
+  echo "Resultado: herramientas y pila de audio presentes; nada que instalar."
+else
+  echo "Resultado: revisa arriba los comandos sugeridos y ejecútalos tú mismo."
+fi
+echo "=== Fin del informe de Controladores ==="
+exit 0

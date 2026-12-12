@@ -1,0 +1,18 @@
+# ISOs y artefactos de build (se publican como Release, no en el repo)
+*.iso
+*.deb
+*.tar
+*.tar.*
+*.img
+*.vhdx
+build/.build/
+build/cache/
+build/minimal-*/
+build/dock-audit-extract/
+build/polish-backup/
+build/*.log
+build/**/*.log
+**/__pycache__/
+*.pyc
+Thumbs.db
+desktop.ini

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Genesis: habilitar SDDM como display-manager dentro del chroot.
+# (Los symlinks no se pueden crear en el árbol fuente sobre drvfs/NTFS;
+#  live-build los materializa aquí, dentro del sistema destino.)
+set -eu
+ln -sf /lib/systemd/system/sddm.service /etc/systemd/system/display-manager.service
+mkdir -p /etc/systemd/system/multi-user.target.wants
+ln -sf /lib/systemd/system/sddm.service /etc/systemd/system/multi-user.target.wants/sddm.service
