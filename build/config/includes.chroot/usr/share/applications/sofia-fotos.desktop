@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Fotos
+Name[es]=Fotos
+Comment=Fotos de SofIA (visor de imágenes)
+Comment[es]=Fotos de SofIA (visor de imágenes)
+Exec=gwenview %u
+Icon=sofia-fotos
+Terminal=false
+Categories=Graphics;Viewer;
+StartupNotify=true

@@ -5042,3 +5042,191 @@ NO lo ejecuta; adopter el generador queda como deuda si se
 quiere fuente unica). `build/tools/gen_access_logo.py` ya estaba
 en el arbol sin trackear (identico al de design/; no tocado).
 Commit/push SKIPPED (orquestador commitea tras verificar).
+
+Task 8 cierre (2026-12-12): apps básicas reutilizadas (Archivos/
+Ajustes/Fotos) + ocultado de originales en el modelo de la shell.
+Reloj/Calculadora/Notas QML ya shipped+pulidas bajo nombres sofia-*:
+verificadas, NO reescritas (reloj.qml Timer 500ms triggeredOnStart
+hh:mm:ss; calculadora.qml pressDigit/Op/Equals + teclado;
+notas.qml loadNow/saveNow debounce 800ms bridge a
+~/Documentos/notas.txt).
+
+Gap encontrado (verificado en la ISO de partida): sin launchers
+sofia-archivos/ajustes/fotos; apps.json BEFORE count=32 con
+org.kde.dolphin y org.kde.gwenview PRESENTES y —hallazgo extra—
+kdesystemsettings ("KDE System Settings", argv systemsettings5) y
+systemsettings ("System Settings") TAMBIÉN presentes como
+originales de Ajustes (en bookworm/Plasma 5 no existe
+org.kde.systemsettings.desktop: el plan asumía ese id). Grid de la
+shell mostraba los originales.
+
+Paquetes verificados (ya en la ISO de partida, sin cambios):
+genesis.list.chroot:19-23 dolphin/gwenview/systemsettings/
+firefox-esr; filesystem.packages BEFORE y AFTER: dolphin
+4:22.12.3-1, systemsettings 4:5.27.5-2, gwenview 4:22.12.3-1,
+firefox-esr 153.9.0esr-1~deb12u1 (AFTER); dpkg status exacto
+Package: presente para los 4 (BEFORE y AFTER).
+
+Backup de partida verificado: genesis-pre-task8.iso 1501102080 B
+sha 51aeb23ed83f6591ee84e2da2f8d503e939409af56020e328eef6a3ea616c053
+(= START).
+
+Generador: SKIP_FILES agregado idéntico en AMBOS gemelos
+(build/tools/generate_apps_model.py y
+build/config/includes.chroot/usr/share/sofia/tools/
+generate_apps_model.py, byte-idénticos verificado con cmp) +
+`if path.name in SKIP_FILES: continue` en el loop de collect().
+Set final (5, desviación documentada del set exacto de 3 del plan):
+{org.kde.dolphin.desktop, org.kde.systemsettings.desktop,
+org.kde.gwenview.desktop (plan), kdesystemsettings.desktop,
+systemsettings.desktop (reales en bookworm)}. Sembrar solo el set
+del plan dejaba "System Settings" visibles en la grid, contra el
+objetivo explícito del brief. sofia_launch.py runtime: lee
+apps.json (ya filtrado en build) y mergea ~/.local vía
+gen.collect() del MISMO generador shipped — verificado por código
+y por prueba: un org.kde.dolphin.desktop local NO reaparece
+(RUNTIME ids: ['sofia-archivos'], RUNTIME_MERGE_SKIP_OK); en guest
+`sofia-launch --list` muestra solo sofia-ajustes/sofia-archivos/
+sofia-fotos, cero originales. Tests del generador
+(build/tools/tests/test_generate_apps_model.py):
+PASS test_field_codes / test_nodisplay_and_missing_exec_skipped /
+test_local_override_shadows_system / test_sorted_and_deterministic
+(count=3 ids=coder,dolphin,firefox-esr — el fixture se llama
+dolphin.desktop, no org.kde.*) / test_cli_rerun_byte_identical /
+ALL TESTS PASS (RC=0). Collect con los 5 originales + 3 launchers
+=> solo sofia-ajustes/archivos/fotos.
+
+Launchers nuevos en includes.chroot/usr/share/applications/
+(patrón sofia-calculadora: Type/Name/Name[es]/Comment/Exec/Icon/
+Terminal=false/Categories/StartupNotify; Exec directo estilo
+sofia-youtube):
+- sofia-archivos.desktop: Name=Archivos, Exec=dolphin %u,
+  Categories=Utility;FileManager;, Icon=sofia-archivos
+- sofia-ajustes.desktop: Name=Ajustes, Exec=systemsettings,
+  Categories=Settings;, Icon=sofia-ajustes
+- sofia-fotos.desktop: Name=Fotos, Exec=gwenview %u,
+  Categories=Graphics;Viewer;, Icon=sofia-fotos
+Iconos PROPIOS: make_sofia_assets.py extendido con draw_folder_icon
+/ draw_gear_icon / draw_image_icon + make_task8_icons() (patrón
+reloj/calculadora/notas: squircle degradado + glifo blanco
+geometría propia), outputs 32/48/64/128/256/512 hicolor apps/
+sofia-{archivos,ajustes,fotos}.png (18 archivos). SOLO se invocó
+make_task8_icons() (import), NO el main completo: regeneraría
+watermark/splash con la geometría vieja y revertiría Logo v2
+(trampa latente ya registrada). Hashes Logo v2 intactos tras
+generar: watermark.png 7c3e15aa751e42087ce7e8d669cc56e7e6117c7091
+d569bcee267ca5b121af3f, splash.svg
+32fd0ff951c2b42453f9510d95222b12386753f60a309de884e7934519da0791
+(= valores de la sección Logo v2 de SESSION). Iconos vistos a
+128px: carpeta/engranaje/imagen legibles, familia consistente.
+
+Dock/pins: etc/skel/.config/plasma-org.kde.plasma.desktop-
+appletsrc línea launchers: applications:org.kde.dolphin.desktop
+=> applications:sofia-archivos.desktop (mismo orden/icono de pin;
+verificado en ISO en skel Y en home/user copiado por 0950).
+Hook 0996 (gemelo único, sin twin): su lista esperada exigía la
+entrada "dolphin" en apps.json — con Task 8 ya no existe; actualizada
+a (firefox-esr, sofia-archivos, sofia-ajustes, sofia-fotos,
+discover). Sin esto ningún build correcto pasa (ver abajo).
+
+Builds (busy-check anclado pgrep '^qemu-system-x86_64 ' / '^lb '
+vacío antes de cada intento; PIDs propios):
+- Intento 1 RC=1: hook 0996 "E: genesis launcher: expected app
+  missing: dolphin" (apps-model: 31 apps ya correcto). Log:
+  build/build-task8-attempt1.log. Fix de 1 lista en 0996 (arriba).
+- Intento 2 RC=1: disco C: a 0 bytes — el workdir ext4 del intento
+  1 fallido quedó en el VHDX de WSL (+4 workdirs genesis-build.*
+  de rondas previas, ~45G); murió en unpack de paquetes. Log:
+  build/build-task8-attempt2.log. Limpieza SOLO de scratch en
+  /root de WSL (genesis-build.*, task8-pre y extracciones previas
+  revroot/*-post/logo2-iso-check/task12-oc; ninguna ISO tocada):
+  uso interno 75G -> 3.1G, C: libre 0 -> 35.7G.
+- Intento 3 RC=0 (build/build-task8.log): genesis.iso 1501102080 B
+  sha bd52bd5c59da2a3b35080c060ef69341203d70bf9ddf513b1fc5f45f0c6
+  2f513b1fc5f45f0c6c062f. Log: "apps-model: 31 apps", entradas
+  firefox-esr/sofia-archivos/sofia-ajustes/sofia-fotos/discover OK.
+(El brief pedía 1 rebuild; hubo 3 intentos por las dos causas
+deterministas de arriba, 0 ISO producida en los fallos. Divulgado.)
+
+Postcheck en-ISO (task8-postcheck.log + task8-iconfix2.log):
+AFTER count=31 (32 -4 originales +3 launchers). Entradas:
+sofia-archivos {"argv": ["dolphin"], "icon": "sofia-archivos",
+"categories": ["Utility", "FileManager"]} PRESENTE;
+sofia-ajustes {"argv": ["systemsettings"], "categories":
+["Settings"]} PRESENTE; sofia-fotos {"argv": ["gwenview"],
+"categories": ["Graphics", "Viewer"]} PRESENTE.
+org.kde.dolphin ABSENT, org.kde.systemsettings ABSENT,
+org.kde.gwenview ABSENT, kdesystemsettings ABSENT, systemsettings
+ABSENT. Launchers en ISO idénticos al árbol (cmp); generador en
+ISO idéntico + SKIP_FILES líneas 56/149; iconos 18/18 idénticos
+(32..512); watermark en ISO idéntico; pin dock sofia-archivos en
+skel+home. (El primer script de iconos falló por dirs pre-creados
+en unsquashfs; re-extracción limpia OK.)
+
+Boot-verify QEMU (-cpu host, directo kernel, gtk, PIDs propios,
+pgrep anclado vacío tras cada corrida; harness task8-harness.py
+boot1 / task8-harness2.py boot2 / harness3-5 solo-grid):
+- Desktop (f): task8-desktop.png/final: VISIBLY limpio, 4 iconos
+  (SofIA IA/Mi PC/Navegador/Papelera), dock con pin carpeta, reloj,
+  SIN diálogo Plasma (first==desktop mismo hash en boot2).
+- Grid (a): task8-grid-default.png muestra tiles Ajustes y
+  Archivos arriba; filtros individuales task8-grid-archivos.png /
+  -ajustes.png / -fotos.png muestran CADA tile único con su icono
+  nuevo; task8-grid.png (filtro "sofia") muestra viewport de tiles
+  sofia-* SIN Dolphin/Gwenview/SystemSettings; búsqueda "dolphin"
+  => grid de apps vacía (task8-grid-dolphin-none.png; el panel
+  inferior lista los shortcuts de escritorio org.kde.dolphin.desktop
+  de Desktop/Escritorio = copies "Mi PC" de 0950, búsqueda de
+  ARCHIVOS no grid de apps: fuera del alcance dock-only del brief).
+  HONESTO: el trío en UN solo viewport NO se logró — el viewport
+  queda anclado al final de la lista y Home/PageUp/Up(boot3),
+  rueda XTest(boot4) y drag/flick(boot5) no lo desplazaron (foco en
+  el campo de búsqueda; el MouseArea del tile captura el drag).
+  El trío está VISIBLY probado entre captures, y la ausencia de
+  originales además por apps.json + sofia-launch --list en guest.
+  Deuda: captura manual única del trío si se quiere el plano-secuencia.
+- Archivos (b): VISIBLY PASS — ventana Dolphin "Inicio - Dolphin"
+  abierta desde la grid de la shell (búsqueda "archivos"+Enter,
+  sin fallback serial en boot2; boot1 tuvo un fallback redundante
+  por bug de eco del propio harness, mismo resultado visual).
+  task8-archivos.png.
+- Ajustes (b): VISIBLY PASS — ventana "Ajustes del sistema"
+  (KCM Apariencia) desde grid. task8-ajustes.png.
+- Fotos (b): VISIBLY PASS — ventana Gwenview "Galería de imágenes"
+  con colección, desde grid. task8-fotos.png.
+- Calculadora (c): boot1 dio 702 ("78 × 9 =") por bug de mi lógica
+  de selección de botones (par ×/- en vez de +/=). Boot2 corregido
+  (cluster por columna: 4 botones degradado x/−/+/=, + es 3º y =
+  4º): clicks warp XTest 1(505,538) 2(597,538) +(781,472) 3(689,538)
+  =(781,538) => display VISIBLY "15", exprLine "12 + 3 =".
+  task8-calc.png. (sendkey "plus" del round polish no registra +;
+  por eso clicks de botón, como permitía el brief.)
+- Notas (d): VISIBLY PASS — tecleado "task8nota42ok" (sendkey),
+  serial cat ~/Documentos/notas.txt = task8nota42ok tras debounce,
+  Esc cierra y guarda, reapertura desde grid muestra el texto
+  (task8-notas.png) y cat2 idéntico. Ambos boots.
+- Reloj (e): VISIBLY PASS — boot1 13:00:41 -> 13:00:44; boot2
+  13:08:37 -> 13:08:40 (~3s, hashes distintos); serial date
+  13:00:45 / 13:08:43. task8-reloj-a/b.png.
+
+Deuda restante:
+1. Captura única del trío Archivos/Ajustes/Fotos en un viewport de
+   la grid (scroll del GridView no automatizable con el harness;
+   evidencia equivalente en captures separadas, arriba).
+2. SKIP_FILES extendido a 5 (kdesystemsettings+systemsettings
+   reales de bookworm) más allá del set literal del plan (3).
+3. Hook 0996 actualizado (esperaba "dolphin") — necesario para que
+   cualquier build con Task 8 pase; no estaba en el brief.
+4. Shortcut de escritorio "Mi PC" (copy org.kde.dolphin.desktop de
+   0950 en Desktop/Escritorio/skel) y mimeapps inode/directory=
+   org.kde.dolphin.desktop siguen apuntando al original: abren
+   Dolphin igual; fuera de alcance (brief: solo pin del dock).
+5. Trampa latente preexistente: correr el main completo de
+   make_sofia_assets.py revertiría Logo v2 (watermark/splash);
+   esta ronda solo invocó make_task8_icons().
+6. Builds: 3 intentos (hook 0996 + disco C lleno por workdirs WSL
+   de rondas previas) contra el "1 rebuild" del brief; limpiezas
+   solo en scratch /root de WSL, ISOs intactas en E:.
+7. Durante Task 8 no se tocó: QML propias de Reloj/Calculadora/
+   Notas, Logo v2, Task 11 (no iniciada).
+Commit/push SKIPPED (orquestador commitea tras verificar).

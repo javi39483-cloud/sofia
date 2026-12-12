@@ -55,7 +55,7 @@ immutability=1
 plugin=org.kde.plasma.icontasks
 
 [Containments][2][Applets][5][Configuration][General]
-launchers=applications:sofia-gemini.desktop,applications:sofia-youtube.desktop,applications:sofia-spotify.desktop,applications:org.kde.dolphin.desktop,applications:firefox-esr.desktop,applications:org.kde.discover.desktop,applications:org.gnome.Software.desktop,applications:org.kde.konsole.desktop
+launchers=applications:sofia-gemini.desktop,applications:sofia-youtube.desktop,applications:sofia-spotify.desktop,applications:sofia-archivos.desktop,applications:firefox-esr.desktop,applications:org.kde.discover.desktop,applications:org.gnome.Software.desktop,applications:org.kde.konsole.desktop
 iconSpacing=1
 fill=false
 taskHoverEffect=true

@@ -21,8 +21,11 @@ print("genesis launcher: apps.json count=%d" % model["count"])
 if model["count"] < 1:
     print("E: genesis launcher: apps.json empty", file=sys.stderr)
     sys.exit(1)
-for need in ("firefox-esr", "dolphin", "discover"):
+for need in ("firefox-esr", "sofia-archivos", "sofia-ajustes", "sofia-fotos", "discover"):
     # discover ships as org.kde.discover.desktop -> id org.kde.discover
+    # Task 8: org.kde.dolphin is SKIP_FILES-filtered from the model; the
+    # sofia-archivos launcher (Exec=dolphin) replaces it, likewise
+    # sofia-ajustes / sofia-fotos replace the settings/gwenview originals.
     ok = need in ids or any(need in i for i in ids)
     print("genesis launcher: entry %s %s" % (need, "OK" if ok else "MISSING"))
     if not ok:

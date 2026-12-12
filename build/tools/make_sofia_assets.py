@@ -49,11 +49,14 @@ Outputs (relative to build/ root = parent of tools/):
   .../sofia-reloj.png, .../sofia-calculadora.png, .../sofia-notas.png
       (Task 6/7 own-app tiles: clock ring+hands, calculator body,
       note page — own-drawn geometric glyphs on brand squircles)
+  .../sofia-archivos.png, .../sofia-ajustes.png, .../sofia-fotos.png
+      (Task 8 launcher tiles: folder / gear / picture glyphs)
 
 Usage: python3 tools/make_sofia_assets.py   (from build/ root, with PIL)
 """
 import base64
 import io
+import math
 import os
 import random
 
@@ -502,6 +505,109 @@ def draw_note_icon(size):
     return canvas.resize((size, size), Image.LANCZOS)
 
 
+def draw_folder_icon(size):
+    """Cyan->blue->violet gradient squircle + white/pale folder
+    (own-drawn geometric glyph: back panel with tab, front flap,
+    blue seam). Archivos launcher tile (sofia-archivos.png)."""
+    s = size * SS
+    canvas = _squircle_tile(size, [(0.0, (53, 196, 255)),
+                                     (0.55, (56, 130, 246)),
+                                     (1.0, (58, 43, 135))])
+    d = ImageDraw.Draw(canvas)
+
+    def u(v):
+        return int(s * v)
+
+    white = (255, 255, 255, 255)
+    pale = (205, 225, 255, 255)
+    # Back panel and its raised tab.
+    d.rounded_rectangle([u(0.18), u(0.30), u(0.82), u(0.74)],
+                        radius=u(0.05), fill=white)
+    d.rounded_rectangle([u(0.18), u(0.24), u(0.45), u(0.38)],
+                        radius=u(0.04), fill=white)
+    # Front flap, slightly paler, with a blue seam under the tab.
+    d.rounded_rectangle([u(0.14), u(0.42), u(0.86), u(0.78)],
+                        radius=u(0.05), fill=pale)
+    d.rectangle([u(0.18), u(0.395), u(0.82), u(0.43)],
+                fill=(56, 130, 246, 255))
+    return canvas.resize((size, size), Image.LANCZOS)
+
+
+def draw_gear_icon(size):
+    """Slate->violet gradient squircle + white gear (own-drawn
+    geometric glyph: 8 teeth computed as a polygon, filled center
+    hole in mid violet, white hub dot). Ajustes tile
+    (sofia-ajustes.png)."""
+    s = size * SS
+    canvas = _squircle_tile(size, [(0.0, (35, 39, 61)),
+                                     (0.55, (58, 43, 135)),
+                                     (1.0, (122, 63, 242))])
+    d = ImageDraw.Draw(canvas)
+
+    def u(v):
+        return int(s * v)
+
+    white = (255, 255, 255, 255)
+    cx, cy = u(0.50), u(0.50)
+    r_out, r_in = u(0.30), u(0.225)
+    pts = []
+    for i in range(8):
+        a = math.radians(i * 45 - 90)
+        for off, r in ((-12, r_out), (12, r_out), (20, r_in), (25, r_in)):
+            ang = a + math.radians(off)
+            pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    d.polygon(pts, fill=white)
+    hr = u(0.115)
+    d.ellipse([cx - hr, cy - hr, cx + hr, cy + hr],
+              fill=(58, 43, 135, 255))
+    rr = u(0.042)
+    d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=white)
+    return canvas.resize((size, size), Image.LANCZOS)
+
+
+def draw_image_icon(size):
+    """Pink->violet->cyan gradient squircle + white picture frame
+    with dark inner scene, gold sun and white mountain peaks
+    (own-drawn geometric glyph). Fotos tile (sofia-fotos.png)."""
+    s = size * SS
+    canvas = _squircle_tile(size, [(0.0, (255, 95, 158)),
+                                     (0.5, (122, 63, 242)),
+                                     (1.0, (53, 196, 255))])
+    d = ImageDraw.Draw(canvas)
+
+    def u(v):
+        return int(s * v)
+
+    white = (255, 255, 255, 255)
+    d.rounded_rectangle([u(0.19), u(0.25), u(0.81), u(0.75)],
+                        radius=u(0.06), fill=white)
+    d.rectangle([u(0.265), u(0.325), u(0.735), u(0.675)],
+                fill=(30, 27, 90, 255))
+    # Gold sun, upper right inside the scene.
+    sr = u(0.055)
+    sx, sy = u(0.635), u(0.45)
+    d.ellipse([sx - sr, sy - sr, sx + sr, sy + sr], fill=GOLD + (255,))
+    # Mountain peaks along the bottom of the scene.
+    d.polygon([(u(0.265), u(0.675)), (u(0.42), u(0.50)),
+               (u(0.53), u(0.60)), (u(0.62), u(0.52)),
+               (u(0.735), u(0.675))], fill=white)
+    return canvas.resize((size, size), Image.LANCZOS)
+
+
+def make_task8_icons():
+    # Task 8 launcher tiles: Archivos / Ajustes / Fotos.
+    for sz in (512, 256, 128, 64, 48, 32):
+        save(draw_folder_icon(sz),
+             os.path.join(ICON_ROOT, "%dx%d" % (sz, sz), "apps",
+                          "sofia-archivos.png"))
+        save(draw_gear_icon(sz),
+             os.path.join(ICON_ROOT, "%dx%d" % (sz, sz), "apps",
+                          "sofia-ajustes.png"))
+        save(draw_image_icon(sz),
+             os.path.join(ICON_ROOT, "%dx%d" % (sz, sz), "apps",
+                          "sofia-fotos.png"))
+
+
 def make_app_icons():
     # Task 6/7 own-app tiles: Reloj / Calculadora / Notas.
     for sz in (512, 256, 128, 64, 48, 32):
@@ -618,4 +724,5 @@ if __name__ == "__main__":
     make_spotify_icons()
     make_youtube_icons()
     make_app_icons()
+    make_task8_icons()
     make_grub_splash()

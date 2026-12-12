@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Ajustes
+Name[es]=Ajustes
+Comment=Ajustes de SofIA
+Comment[es]=Ajustes de SofIA
+Exec=systemsettings
+Icon=sofia-ajustes
+Terminal=false
+Categories=Settings;
+StartupNotify=true

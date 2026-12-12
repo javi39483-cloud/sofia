@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Archivos
+Name[es]=Archivos
+Comment=Explorador de archivos de SofIA
+Comment[es]=Explorador de archivos de SofIA
+Exec=dolphin %u
+Icon=sofia-archivos
+Terminal=false
+Categories=Utility;FileManager;
+StartupNotify=true

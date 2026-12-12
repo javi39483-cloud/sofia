@@ -45,6 +45,17 @@ from pathlib import Path
 
 SCHEMA_VERSION = 1
 FILE_CODES = ("%f", "%F", "%u", "%U")
+# Task 8: originals replaced by the sofia-archivos / sofia-ajustes /
+# sofia-fotos launchers must not appear in the apps model / shell grid.
+# The plan set is org.kde.dolphin / org.kde.systemsettings /
+# org.kde.gwenview; on bookworm (Plasma 5) there is no
+# org.kde.systemsettings.desktop -- the shipped settings originals are
+# kdesystemsettings.desktop (systemsettings5) and systemsettings.desktop
+# (systemsettings), both verified present in the pre-Task-8 ISO apps.json,
+# so both are skipped too (otherwise the grid still shows them).
+SKIP_FILES = {"org.kde.dolphin.desktop", "org.kde.systemsettings.desktop",
+              "org.kde.gwenview.desktop", "kdesystemsettings.desktop",
+              "systemsettings.desktop"}
 
 
 def parse_desktop_entry(text):
@@ -135,6 +146,8 @@ def collect(directories):
         if not base.is_dir():
             continue
         for path in sorted(base.glob("*.desktop")):
+            if path.name in SKIP_FILES:
+                continue
             app_id, app, hidden = app_from_file(path)
             if hidden:
                 apps.pop(app_id, None)
