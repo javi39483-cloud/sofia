@@ -4444,8 +4444,14 @@ Capturas (veredicto VISIBLY de esta sesion):
   de reloj; SIN terminal, SIN popups, SIN ventana de Firefox).
   Desktop sanity PASS.
 - build/persist-pwa-search.png: VISIBLY Kickoff buscando "YouTube"
-  con la entrada propia "YouTube" (tile gradiente + letra Y
-  generados por PIL) encabezando los resultados.
+  con UNA entrada "YouTube / YouTube en el navegador" (icono play
+  rojo, sofia-youtube) encabezando los resultados. CORRECCION de
+  revision (2026-12-12): esa entrada es el lanzador HORNEADO
+  sofia-youtube.desktop, NO la generada por pwa_gen (tile PIL sin
+  Comment): el nombre colisiono y la prueba GUI no aisla la entrada
+  generada. La creacion guest de genesis-youtube.desktop + icono PIL
+  SI esta probada por serial; el relanzamiento GUI aislado con un
+  nombre no colisionante queda como deuda de verificacion (Task 11).
 - build/persist-pwa.png: VISIBLY Firefox ESR maximizado, pestana
   "YouTube", barra "www.youtube.com" y estado "Transferring data
   from www.youtube.com..."; el contenido no cargo porque este

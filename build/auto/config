@@ -1,0 +1,29 @@
+#!/bin/sh
+lb config noauto \
+  --mode debian \
+  --distribution bookworm \
+  --architectures amd64 \
+  --binary-images iso-hybrid \
+  --bootloader "syslinux grub-efi" \
+  --linux-flavours amd64 \
+  --firmware-binary true \
+  --firmware-chroot true \
+  --security true \
+  --updates true \
+  --apt-recommends false \
+  --bootappend-live "boot=live components quiet splash persistence" \
+  "$@"
+# Nota 2026-12-11 (Task 9): live-boot (initrd 9990-cmdline-old) solo
+# busca dispositivos de persistencia si el cmdline trae el token
+# `persistence` (defaults: method=overlay, storage=filesystem,file,
+# label por defecto "persistence"). Sin el token, una persistence.img
+# Ventoy etiquetada "persistence" nunca se montaria. OJO: en este
+# live-build, --bootappend-live REEMPLAZA el append por defecto
+# (@APPEND_LIVE@), no lo complementa: por eso la cadena completa
+# "boot=live components quiet splash persistence" (verificado en el
+# postcheck de la ISO: un primer candidato con solo "persistence"
+# dejaba las entradas sin boot=live y NO habria arrancado como live).
+# El token llega a las entradas live normales y a la de instalacion
+# (@APPEND_LIVE@ en grub-pc/syslinux) y, por construccion de lb,
+# tambien a la de verify-checksums (inofensivo: la verificacion corre
+# antes de montar el overlay); fail-safe usa su propio append.
