@@ -4942,3 +4942,103 @@ config del agente en import de pack, `skill.use` solo `sofia-*`.
 Logo v2: intacto/diferido a su propia ronda (no tocado aqui).
 Commit/push SKIPPED (arbol Task 12 + estos fixes sin commitear
 para revision del orquestador).
+
+Logo v2 acceso (2026-12-12): integracion Logo v2 (GRUB/Plymouth),
+ronda acotada, 1 rebuild. Backup previo verificado:
+`genesis-pre-logo2.iso` 1501102080 B sha
+`cfd1a7a8ef5996bd0c10a4553feb00cd0695b181342c03d42a599eaaaecd4a2b`
+(= ISO de partida). Decisiones de usuario aplicadas: glifo diamond
+clasico, sin subtitulo en Plymouth/GRUB, tile-top
+`#35C4FF`->`#388CF8`.
+
+Via de cableado: ESTATICA (copia de assets de staging), probada.
+Evidencia: grep en `0965-sofia-visual.hook.chroot` de
+`python|make_sofia|gen_access|gen-sofia|tools/` = SIN invocacion de
+generador (solo `cp -f "$SPINNER_THEME"/*.png` + set-default-theme +
+update-initramfs; su comentario registra que spinner no trae
+`watermark.png` en bookworm, y `sofia-logo.png` es nombre propio);
+grep en `build-iso.sh`/`auto/config` = sin generador; los unicos
+hooks con python son 0985 (descarga opencode) y 0996 (modelo de
+launchers), ajenos. `make_sofia_assets.py` es manual (fuera del
+build): NO regenera nada en el build. El unico render en build es
+`splash.svg`->`splash.png` via rsvg-convert (etapa
+`lb binary_bootloader_splash` en el log), cuya fuente es nuestro
+archivo. Archivos cambiados (3): `watermark.png` y `sofia-logo.png`
+= copia de `design/login-logo/plymouth-watermark-access.png`
+(1600x900 RGBA, 51267 B, sha
+`7c3e15aa751e42087ce7e8d669cc56e7e6117c7091d569bcee267ca5b121af3f`);
+`config/bootloaders/splash.svg` = copia de
+`grub-splash-access.svg` (640x480, tile 140 centro (320,100), strip
+(190,171) 259x88, sha
+`32fd0ff951c2b42453f9510d95222b12386753f60a309de884e7934519da0791`).
+`sofia.plymouth` INTOCADO (two-step, Dialog/Title .382, Vertical
+.68, Watermark .5/.5, ProgressBar .78; sin claves Title nuevas).
+`theme.txt` INTOCADO (sha
+`47c55263e0f12ddd444c8f07dbff133b56b8c331d965883a839f3b66f6895b7a`).
+Iconos/wallpaper/tile-S de shell: no tocados (fuera de alcance).
+SDDM: sin tema en el ISO (solo mock en design/; autologin no muestra
+greeter) — nota para ronda futura, sin slot que cablear.
+
+Rebuild unico (`GENESIS_BUILD_IN_EXT4=1 ./build-iso.sh` ->
+`build/build-logo2.log`, RC=0 al primer intento, sin retry):
+`genesis.iso` 1501102080 B sha
+`51aeb23ed83f6591ee84e2da2f8d503e939409af56020e328eef6a3ea616c053`.
+Postcheck: en-ISO `watermark.png`+`sofia-logo.png` (via
+unsquashfs -cat del squashfs) sha `7c3e15aa...` == staging/arbol
+(cmp identico); en-ISO `sofia.plymouth` alineaciones intactas;
+GRUB splash en ISO extraido de `/boot/grub/splash.png` (800x600
+RGB render rsvg, 55276 B, sha
+`a838f3aa3d8982d68937d1f1d58d1bc3304595393f92c8fc67a23d6218d21d59`)
+— nivel: extraccion xorriso completa + vista; naming grep
+"SofIA IA" = 0 hits en `includes.chroot`+`bootloaders` (y en
+usr/share/sofia+etc/opencode).
+
+Boot-verify (QEMU `-cpu host`, PIDs propios registrados y muertos:
+directo 338/261, control directo 255, CD 317/245, CD+Enter 245;
+pgrep anclado vacio tras cada corrida):
+- Plymouth `build/logo2-plymouth.png` (CD-boot + Enter, polling
+  1s): VISIBLY PASS — tile grande azul->violeta->rosa, diamond
+  blanco con punto azul grande, "SofIA" en negrita con IA
+  distinguible, SIN subtitulo, barra de progreso ("1% complete")
+  despejada bajo el wordmark. Borde superior del tile apenas
+  recortado a 1280x800 (16:10 QEMU); a 16:9 (canvas 1600x900)
+  entra proporcional. En direct-kernel los screendumps dan
+  ventana negra t9-t21s en AMBOS ISO (control con backup =
+  identicos hashes): limitacion preexistente de screendump del
+  splash en initramfs, NO regresion de Logo v2. Journal guest:
+  `systemctl show` → plymouth-start/quit/switch-root
+  `Result=success ExecMainStatus=0` (sin signal); `journalctl -b |
+  grep -iE 'plymouth|ABRT|terminated by signal'` sin lineas (el
+  journal de initramfs no pasa al principal; los contadores del
+  harness contaban el eco de su propio patron grep). Sin linea
+  "*** PLYMOUTH STARTING" disponible en live (no hay
+  plymouthd.log). Plymouth NO regresa segun units; la vista
+  llega por CD-boot.
+- GRUB `build/logo2-grub.png`: VISIBLY menu DEBAJO del wordmark
+  sin solape de pixeles (medido: glifos hasta y244, barra
+  resaltada desde y248; resguardo de 3px, el mas justo del
+  diseno). PERO el titulo fijo "SofIA" que dibuja el widget
+  boot_menu (presente en la misma posicion y~205-220 en el ISO
+  viejo, ver `logo2-grub-oldiso.png`; desaparece al salir el
+  menu, ver `logo2-grub-splashonly.png`) se superpone a la
+  f|I del wordmark nuevo. El ISO viejo tenia el wordmark
+  atravesado por el menu (falla W6 del diseno); el nuevo es
+  estrictamente mejor. `theme.txt` intocado por brief: corregir
+  el overlay requiere decision de tema (fuera de alcance).
+- Desktop `build/logo2-desktop.png` (+ `-first` pre-dismiss,
+  mismo hash): VISIBLY limpio — wallpaper con lockup clasico
+  (sin cambios, fuera de alcance), 4 iconos (SofIA IA/Mi PC/
+  Navegador/Papelera), dock, reloj, SIN dialogo Plasma.
+
+Deuda restante: (1) boot en hardware real = test de usuario
+Task 11 (splash Plymouth a 16:9 y overlay de titulo GRUB se
+juzgan ahi); (2) overlay de titulo GRUB: fix de tema futuro si
+se decide tocar theme.txt; (3) tema SDDM futuro (hoy mock sin
+slot); (4) alineacion de familia de iconos a `#388CF8`
+(follow-up del diseno §7.4, no tocado); (5) TRAMPA LATENTE:
+`build/tools/make_sofia_assets.py` conserva la geometria vieja —
+una corrida manual futura revertiria watermark/splash (el build
+NO lo ejecuta; adopter el generador queda como deuda si se
+quiere fuente unica). `build/tools/gen_access_logo.py` ya estaba
+en el arbol sin trackear (identico al de design/; no tocado).
+Commit/push SKIPPED (orquestador commitea tras verificar).
