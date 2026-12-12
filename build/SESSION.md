@@ -5230,3 +5230,222 @@ Deuda restante:
 7. Durante Task 8 no se tocó: QML propias de Reloj/Calculadora/
    Notas, Logo v2, Task 11 (no iniciada).
 Commit/push SKIPPED (orquestador commitea tras verificar).
+
+## Task 11 prep final (2026-12-12)
+
+Alcance: pasada VM final sobre ISO actual + script de verificación +
+guía de usuario + checklist de hardware + README "Estado v1".
+SIN commit/push/tag (orquestador commitea tras la prueba de hardware
+del usuario). ISO de partida y de cierre (SIN rebuild):
+genesis.iso 1501102080 B sha256
+bd52bd5c59da2a3b35080c060ef69341203d70bf9ddf513b1fc5f45f0c6c062f
+(verificado al inicio y al cierre; idéntico). Decision REBUILD: NO.
+Motivo: ningún defecto de producto (crash/pantalla negra/fallo de
+lanzamiento) en la pasada final; los pendientes son clics GUI de IA
+con input de harness/modelo no determinista (abajo) y una nota
+cosmética de splash, ambos registrados como filas del checklist.
+Busy-check anclado (pgrep '^qemu-system-x86_64 ' / '^lb ') vacío
+antes de cada boot y al cierre; PIDs propios en cada corrida.
+
+Entregables creados:
+- tests/verificar_v1.py (5413 B): ISO >300MB (build/genesis.iso),
+  seis .desktop sofia-{archivos,ajustes,fotos,reloj,calculadora,
+  notas} (ruta real del árbol build/config/includes.chroot/...;
+  fallback config/...), docs/guia-usuario.md, suites
+  compat/ios/tests + build/tools/tests (test_generate_apps_model.py
+  + test_sofia.py si presente) con TIMEOUT 240s por suite, pytest
+  si disponible (host) o unittest discovery (imprime el modo);
+  TIMEOUT se reporta FAIL honesto sin colgarse. Solo imprime
+  "V1 OK" si todo pasa. Ruta corregida respecto del plan: los
+  .desktop viven en build/config/, no en config/ (defecto de
+  invocación del script, no de producto).
+- docs/guia-usuario.md (10328 B, español principiante-honesto):
+  Ventoy + crear-usb-genesis.ps1 (FAT32 <4GB, BORRAR), primer
+  arranque + asistente (clave se pierde en live sin persistencia),
+  persistencia solo /home (qué sí/no), escritorio 4 iconos/dock/
+  Shell (buscar/apps/panel rápido), IA (proponer/aplicar/deshacer,
+  enseñar/imitar, pack skills/MCPs, sin clave = modelo gratuito
+  con red o degradación honesta, nota SSE4.2), tiendas
+  Discover/Software/Flathub, WiFi/sonido/brillo, iOS bridge
+  (inspector .ipa sin ejecutarlo + generador PWA), límites
+  honestos (Waydroid/Wine fase 2, sin Play Integrity, cuenta
+  wizard no persiste en live, OpenCode con TU clave).
+- docs/checklist-hardware.md (3492 B): tabla
+  Prueba|Comando|Resultado|Nota con filas del plan Step 2
+  adaptadas + arranque USB UEFI real, splash logo v2, GRUB,
+  escritorio/Shell, asistente, persistencia reboot, WiFi,
+  audio speaker/mic, brillo, Discover Flathub, Firefox,
+  LibreOffice, IA clics GUI (Proponer/Aplicar/Enseñar/Imitar),
+  servicemenu Dolphin, IA con clave del usuario, calculadora
+  15, Windows intacto. Columna Resultado VACÍA para el usuario.
+- README.md: sección "Estado v1" con tabla spec §6 mapeada a
+  evidencia (hashes/captures/esta sección), limitaciones
+  conocidas, comando canónico de build
+  (GENESIS_BUILD_IN_EXT4=1 ./build-iso.sh), punteros a
+  guia/checklist y a comunidad/pack (design doc + sofia_pack.py).
+  Sin sobreventa: hardware real = PENDIENTE usuario.
+
+tests/verificar_v1.py corrido en host Windows (Python 3.12,
+pytest) DOS veces (antes y después de la pasada VM), salida
+verbatim (idéntica en ambas, salvo tiempos):
+---
+=== Genesis/SofIA v1 — verificar_v1 ===
+repo: E:\genesis
+python: ...\Python312\python.exe | test mode: pytest | per-suite timeout: 240s
+[PASS] ISO E:\genesis\build\genesis.iso (1501102080 bytes, >300MB: True)
+[PASS] desktop sofia-archivos.desktop -> E:\genesis\build\config\includes.chroot\usr\share\applications\sofia-archivos.desktop
+[PASS] desktop sofia-ajustes.desktop -> ...
+[PASS] desktop sofia-fotos.desktop -> ...
+[PASS] desktop sofia-reloj.desktop -> ...
+[PASS] desktop sofia-calculadora.desktop -> ...
+[PASS] desktop sofia-notas.desktop -> ...
+[PASS] guia E:\genesis\docs\guia-usuario.md (10328 bytes)
+--- suite compat/ios/tests [mode=pytest] timeout=240s
+--- suite compat/ios/tests rc=0 en 1s: 22 passed in 0.57s [PASS]
+--- suite build/tools/tests [mode=pytest] timeout=240s
+--- suite build/tools/tests rc=0 en 6s: 12 passed, 1 warning [PASS]
+=== resumen === [PASS] x5
+V1 OK
+---
+Sin TIMEOUTs en host. (En WSL sin pytest el script cae a unittest
+discovery e imprime el modo; no corrido en WSL en esta pasada.)
+
+Pasada VM final sobre la ISO actual (-cpu host, PIDs propios,
+pgrep anclado vacío tras cada boot):
+
+a) Clean boot CD (-boot d, sin kernel directo; harness
+   task11-cd-harness.py, frames desde t=0):
+   - GRUB: VISIBLY PASS — build/final-grub.png (640x480): menú
+     legible (Live / Instalar / fail-safe / Utilities). Deuda
+     conocida VISUALIZADA: el título chico "SofIA" del widget se
+     superpone sobre las letras grandes del logo (tachado leve al
+     centro). Registrado, no bloqueante.
+   - Plymouth splash: VISIBLY PASS — build/final-splash.png:
+     logo v2 SofIA centrado + "SofIA" + barra "1% complete".
+     Nota honesta: a 1280x800 el borde superior del squircle toca/
+     corta apenas el borde de imagen (aspecto 16:10; en 16:9 no
+     verificado en VM). Cosmético, no rebuild.
+   - Escritorio CD-boot: VISIBLY PASS — build/final-desktop.png:
+     limpio, 4 iconos (SofIA IA/Mi PC/Navegador/Papelera), dock,
+     reloj, sin diálogo Plasma.
+   - Desktop DK (direct-kernel): VISIBLY PASS —
+     build/final-desktop-dk.png (último boot).
+
+b) GUI CLICK PASS (intentos DK1-DK8; método por vía):
+   - IA Proponer: VISIBLY PASS (varias veces). Typed request
+     "pon la carpeta Descargas en verde" vía tablet-click en el
+     campo + sendkey tecleo (DK1, build/final-ia-typed.png:
+     texto correcto en el campo) → Proponer (warp XTest).
+     Chip "Pon carpeta en verde" vía warp click (DK2/DK3/DK6/
+     DK7/DK8). El panel abre con auto-propuesta al lanzar con
+     --ia-context (observado DK2/DK3 sin click Proponer).
+     Salidas VISIBLES: diff válido + "Propuesta lista: revisa el
+     diff y toca Aplicar" (DK2 build/final-ia-propose.png,
+     DK3 final-ia-propose3.png) O error honesto del agente
+     "No se pudo aplicar ninguna operación. El agente no devolvió
+     ops válidas / modo solo lectura" (DK1, DK4, DK5, DK7):
+     el modelo gratuito es NO determinista (~mitad y mitad).
+     Red slirp del guest OK (10.0.2.15 vía 10.0.2.2; el agente
+     responde). OpenCode en /usr/bin/opencode (no /usr/local/bin).
+   - IA Aplicar (botón GUI): SIN snapshot serial en ningún boot
+     DK1-DK8. Etiquetas por píxel de clusters degradado sobre
+     final-ia-propose3.png (recortes cluster0-4.png leídos):
+     (645,114)=pill SofIA, (1009,315)=Proponer, (268,439)=
+     Aplicar, (813,507)=Empezar a enseñar, (1000,550)=Imitar
+     habilidad. DK2/DK3/DK4/DK5 clicaron (1000,550) [Imitar/
+     Empezar según estado de scroll] por mapeo erróneo inicial;
+     DK6/DK7/DK8 clicaron (813,507) y (268,439) con propuesta
+     aún no llegada (latencia del agente 60-180s+ variable;
+     esperas por estabilidad rompían durante "Pensando…") o en
+     estado de error del agente (sin ops). DK8 attempt0: el
+     panel llegó a mostrar texto "Aplicado ✓ Snapshot
+     20261212-15..." en final-ia-propose8-0.png, PERO la verdad
+     serial manda: snapshots/ inexistente en /home/user y find
+     sudo /home /root de 'carpeta-verde*' vacío (deep-applied8).
+     Sin crash: la app nunca cayó. Motor CLI probado en Task12fix
+     (validate/apply x2/undo x2 en guest) y en host
+     (test_sofia.py PASS en verificar_v1). Veredicto honesto:
+     camino Aplicar-GUI NO cerrado en VM por input/modelo;
+     queda como fila del checklist (IA panel clics GUI).
+   - Enseñar (GUI): PARCIAL. Empezar SÍ registra cuando el click
+     cae en el botón real según estado de layout: baseline.json
+     creado en DK4 (20261212-150548-tarea), DK5 (150900) y DK6
+     (151212) — verificado por serial find. Terminar/Guardar:
+     sin preview ni skill en ningún boot (teach-list [] siempre;
+     sin cluster Guardar bajo el fold: el botón Guardar está
+     bajo el fold y oculto hasta pending; scroll/wheel/drag/PageDown/
+     tabs probados DK1-DK3 sin alcanzarlo a 800px). Nombre de
+     habilidad tipeado VISIBLY en DK7 (final-ia-teach-name7.png:
+     "organiza facturas"). Motor teach CLI probado en host
+     (test_teach_imitate PASS) y en Task12 VM CLI. Veredicto:
+     Empezar-GUI probado; Terminar/Guardar/Imitar-GUI NO
+     cerrados en VM → filas del checklist.
+   - Dolphin servicemenu: VISIBLY PASS en DK2 —
+     build/final-servicemenu.png: menú contextual con "SofIA ▸
+     Preguntar aqui" y "SofIA ▸ Resumir esto" sobre la carpeta
+     Descargas. Método que funcionó: warp XTest botón derecho
+     (rclick) sobre el icono de archivo tras click izquierdo de
+     selección (tablet right-click de DK1 NO abrió menú: 3
+     intentos mismo hash).
+
+c) Persistencia re-probada sobre ISO FINAL (imagen fresca 2GB
+   con build/make-persistence.sh en /tmp, usb-storage):
+   - boot1 (task11-persist-boot1-harness.log): sda persistence
+     2G; "overlay on /home ... upperdir=/run/live/
+     persistence/sda/home/rw"; creó ~/prueba-final.txt
+     ("final11persistok") + PWA GenesisVideo
+     (genesis-genesisvideo.desktop, 223 B) y icono; sync +
+     poweroff limpio.
+   - boot2 misma imagen (task11-persist-boot2-harness.log):
+     serial verbatim:
+     "---prueba-final-boot2--- final11persistok
+      -rw-r--r-- 1 user user 17 Dec 12 15:40
+      /home/user/prueba-final.txt ---pwa-boot2---
+      genesis-genesisvideo.desktop (223 B, 15:40)"
+     Captures final-persist-boot1.png / final-persist-boot2.png
+     (VISIBLY escritorio limpio en ambas; el nombre real del
+     .desktop PWA es genesis-genesisvideo.desktop, no
+     genesisvideo.desktop — mi cat de verificación usó el nombre
+     corto y falló, el ls prueba la presencia).
+   PASS completo.
+
+d) Apps spot (DK1, direct-kernel):
+   - Calculadora: VISIBLY PASS — build/final-calc.png muestra
+     "15" y "12 + 3 =" (secuencia warp 1,2,+,3,= coords Task8).
+   - Notas: VISIBLY PASS — build/final-notas.png reabierta con
+     "task11nota42ok"; serial cat ~/Documentos/notas.txt =
+     task11nota42ok antes y después de reabrir.
+   - Reloj: VISIBLY PASS — final-reloj-a.png 2:25:42 PM,
+     final-reloj-b.png 2:25:47 PM (5 s, hashes distintos).
+
+e) Stores smoke (DK2): VISIBLY PASS (catálogo terminado) —
+   build/final-discover.png vía plasma-discover (Exec real;
+   org.kde.discover como binario no existe, rc127 en DK1):
+   lista de apps cargada (0install, 010 Editor, ...) tras
+   ~8 min en background. Sin instalar nada (alcance del brief).
+   En DK1 con org.kde.discover solo llegó a "Descargando
+   metadatos" (nivel honesto registrado; corregido en DK2).
+
+Deuda nueva/actualizada de esta pasada:
+1. IA GUI Aplicar/Terminar/Guardar/Imitar sin cerrar en VM
+   (arriba); motores CLI sí probados. Filas ya en
+   docs/checklist-hardware.md para el usuario en PC real.
+2. Splash: borde superior del logo apenas cortado a 1280x800.
+3. GRUB: título chico del widget superpuesto al logo grande
+   (ya conocido, VISIBLY confirmado en final-grub.png).
+4. Latencia del modelo gratuito variable (30s a >180s por
+   propuesta) + no determinismo (ops válidas vs prosa
+   read-only). Sin clave/red: degradación honesta ya visible.
+5. Harnesses DK1-DK8 y scripts task11-* quedan en build/
+   (untracked, patrón de rondas previas); las captures
+   final-*.png citadas están todas en build/.
+
+Release gate: verificar_v1 = V1 OK (host, 2 corridas);
+pasada VM final sin defectos de crash/black/launch; SIN
+rebuild (hash ISO intacto bd52bd5c...062f).
+PENDIENTE: prueba en hardware real del usuario con
+docs/checklist-hardware.md completa (todas PASS o NA
+justificado). Recién entonces: commit + tag genesis-v1.0.0
+por el orquestador. La ejecución en hardware del usuario
+NO se inició acá (solo se entregó el checklist).
+Commit/push/tag SKIPPED (orquestador commitea tras verificar).
