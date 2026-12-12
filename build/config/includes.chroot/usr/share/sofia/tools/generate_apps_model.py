@@ -55,7 +55,8 @@ FILE_CODES = ("%f", "%F", "%u", "%U")
 # so both are skipped too (otherwise the grid still shows them).
 SKIP_FILES = {"org.kde.dolphin.desktop", "org.kde.systemsettings.desktop",
               "org.kde.gwenview.desktop", "kdesystemsettings.desktop",
-              "systemsettings.desktop"}
+              "systemsettings.desktop", "sofia-wine-exe.desktop",
+              "sofia-wine-msi.desktop"}
 
 
 def parse_desktop_entry(text):

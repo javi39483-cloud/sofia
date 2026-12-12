@@ -3,3 +3,5 @@ inode/directory=org.kde.dolphin.desktop
 text/plain=org.kde.kate.desktop
 image/jpeg=org.kde.gwenview.desktop
 image/png=org.kde.gwenview.desktop
+application/x-ms-dos-executable=sofia-wine-exe.desktop
+application/x-msi=sofia-wine-msi.desktop

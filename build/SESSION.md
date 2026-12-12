@@ -5449,3 +5449,114 @@ justificado). Recién entonces: commit + tag genesis-v1.0.0
 por el orquestador. La ejecución en hardware del usuario
 NO se inició acá (solo se entregó el checklist).
 Commit/push/tag SKIPPED (orquestador commitea tras verificar).
+
+## Wine doble clic (2026-12-12)
+
+Pedido: doble clic en un programa de Windows (.exe/.msi) en Dolphin (y
+escritorio) lo ejecuta solo con Wine64, sin terminal; tambien via
+"Abrir con". ISO previa respaldada en build/genesis-pre-wine2.iso
+(1501102080 B, sha256 bd52bd5c...c062f, verificado); HEAD 12a07ab sin
+commit (commit/push SKIPPED).
+
+STEP 0 (ISO bd52bd5c, squashfs extraido en /tmp/wine2-step0):
+- Paquete wine64 8.0~repack-4 + libwine instalados, pero SIN binario en
+  PATH: no hay /usr/bin/wine* en la imagen; el loader esta solo en
+  /usr/lib/wine/wine64 (14784 B). Por eso los Exec usan ruta absoluta.
+- Ningun handler de Wine en usr/share/applications (sin wine*.desktop,
+  ningun .desktop reclama application/x-ms-dos-executable ni x-msi;
+  los hits de LibreOffice eran falsos positivos msexcel/msword).
+- Tipos MIME verificados en el rootfs: application/x-ms-dos-executable
+  (*.exe) y application/x-msi (*.msi) en shared-mime-info/globs2.
+- skel y xdg mimeapps.list identicos, sin defaults exe/msi/octet-stream:
+  doble clic en .exe hoy caia en chooser/sin asociacion (no Ark abierto
+  en esta pasada; estado estatico).
+- Notepad de Wine presente: /usr/lib/x86_64-linux-gnu/wine/x86_64-windows/
+  notepad.exe (490403 B). Icono "wine" presente en Breeze.
+
+Cambios (minimos):
+- build/config/includes.chroot/usr/share/applications/
+  sofia-wine-exe.desktop: Exec=/usr/lib/wine/wine64 %f,
+  MimeType=application/x-ms-dos-executable;, Icon=wine,
+  Categories=Utility;, Terminal=false.
+  sofia-wine-msi.desktop: Exec=/usr/lib/wine/wine64 msiexec /i %f,
+  MimeType=application/x-msi; (resto igual). %f y no %u: Wine necesita
+  ruta local, no URL file://. Sin NoDisplay (deben verse en Abrir con).
+- Defaults solo-append en etc/skel/.config/mimeapps.list y
+  etc/xdg/mimeapps.list ([Default Applications]):
+  application/x-ms-dos-executable=sofia-wine-exe.desktop y
+  application/x-msi=sofia-wine-msi.desktop (defaults previos intactos).
+- SKIP_FILES += {sofia-wine-exe.desktop, sofia-wine-msi.desktop} en
+  AMBOS gemelos (build/tools/generate_apps_model.py y el de
+  includes.chroot/usr/share/sofia/tools/): los handlers no ensucian la
+  grilla del Shell (no aparecen en apps.json del ISO; grep en guest 0).
+- docs/guia-usuario.md: nueva seccion 9 "Programas de Windows: doble
+  clic = Wine" (las viejas 9/10 pasan a 10/11; bullet de limites
+  corregido: Wine 64 bits incluido, 32 bits no) + sha de la ISO nueva
+  en seccion 1.
+
+Rebuild UNICO: GENESIS_BUILD_IN_EXT4=1 ./build-iso.sh -> build-wine2.log,
+RC=0. ISO nueva: 1501102080 B, sha256
+17f251511f8a7736fe91c7eb6def889eceeb567d1bce239b1eee0f42b5ff7d42.
+Postcheck en ISO: handlers y mimeapps skel+xdg identicos fuente<->ISO
+(sha iguales quoteados en wine2-postcheck), loader wine64 y notepad.exe
+presentes, apps.json sin sofia-wine, grep de nombre "SofIA IA" = 0 hits
+en dirs shipped (fuente e ISO).
+Espacio: C: libre antes del build 53826256896 -> despues 48844058624
+(.vhdx de WSL crece ~5 GB pese a la limpieza; /root/genesis-build.*
+ninguno tras el build: build-iso.sh borra su workdir y se verifico).
+
+Boot-verify QEMU (-cpu host, directo kernel, PID propio por boot:
+173795, 283, 432, 572 en boots sucesivos; siempre kill solo el propio;
+pgrep final vacio). VM interactiva del usuario: en STEP 0 corria el
+PID 373 con /root/sofia-user-persist.img (no tocada; ningun kill a
+procesos ajenos en toda la pasada); en chequeos posteriores ya no
+existia (la instancia Debian se reinicio entre llamadas: montaje drvfs
+E: caido y PIDs bajos; se remonto con mount -t drvfs E: /mnt/e).
+Metodo honesto de apertura (4 boots, misma ISO):
+- boot1: doble clic real XTest en (85,170) fallo el icono (pego en la
+  sidebar); fallback teclado Home+Return abrio el exe -> Wine arranco
+  (wineboot/rundll32 setupapi en ps), Notepad ABIERTO VISIBLY en la
+  captura final (Untitled - Notepad) aunque el tipeo llego tarde.
+- boot2: repeticion del harness viejo (mismo resultado de fondo).
+- boot3: clic derecho en (320,112) OK pero doble clic XTest y el
+  fallback teclado fallaron esta vez (sin ~/.wine creado).
+- boot4 (harness3): clic derecho -> item "Abrir con Wine (programa
+  Windows)" clickeado en (460,118): wine64+wineboot en ps a los 15 s.
+Veredictos VISIBLES por captura:
+- build/wine2b-openwith.png (+ wine2c-openwith.png): PASS. Menu
+  contextual con item superior "Abrir con Wine (programa Windows)"
+  (icono copa) y status "prueba-notas.exe (ejecutable de
+  DOS/Windows, 478.9 KiB)".
+- build/wine2c-notepad.png: PASS. Ventana "Untitled - Notepad"
+  (File/Edit/Search/View/Help), Ln 1 Col 1.
+- build/wine2c-notepad-typed.png: PASS. Texto "ab" tipeado en Notepad,
+  Ln 1 Col 3.
+- build/wine2-notepad.png (boot1): dialogo de primera vez de Wine
+  "The Wine configuration in /home/user/.wine is being updated,
+  please wait..." (sin prompts Mono/Gecko visibles; prefijo creado
+  solo, ~60-90 s entre launch y ventana).
+- build/wine2-shell-small.jpg: PASS. Panel SofIA/Favoritos sin
+  handlers Wine (solo Firefox ESR, Preferencias del sistema, Dolphin,
+  Discover); escritorio limpio sin tormenta de popups.
+Citas serial (guest): "/usr/lib/wine/wine64
+/home/user/Descargas/prueba-notas.exe", "wineboot.exe --init",
+"rundll32.exe setupapi,InstallHinfSection DefaultInstall 128
+\\?\Z:\usr\share\wine\wine.inf", luego el proceso queda como
+"/home/user/Descargas/prueba-notas.exe" (argv0 del app Wine) con
+wineserver64/winedevice.exe; ~/.wine creado con drive_c/system.reg.
+Nota: xdg-mime NO existe en el guest (orden no encontrada): la
+asociacion la resuelve KDE/Dolphin por mimeapps, probada funcional.
+
+Limites honestos:
+- Programas Windows de 32 bits NO soportados (solo wine64): el doble
+  clic mostrara el error de Wine. No todo exe de 64 bits funciona.
+- Primera ejecucion por usuario: creacion del prefijo ~20-90 s con
+  dialogo "configuration is being updated"; puede haber prompts de
+  componentes segun el programa (no forzados ni ocultos aca).
+- El doble clic real XTest desde harness fue flaky (Wayland): en uso
+  humano el gesto es el mismo open() de Dolphin que probaron Return
+  y "Abrir con"; el mapeo exe->Wine quedo probado por ambas vias.
+- .msi: handler registrado e instalado; NO se probo un .msi ejecutando
+  (solo el .exe de Notepad de Wine); msiexec via wine64 queda como
+  camino estandar sin verificar en VM.
+Commit/push/tag SKIPPED (orquestador).

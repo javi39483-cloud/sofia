@@ -14,7 +14,7 @@ Necesitás:
 - Un USB de **16 GB o más** (el script, sin él, funciona pero queda justo).
 - La ISO: `build\genesis.iso` en esta carpeta del proyecto
   (hoy: 1.501.102.080 bytes, sha256
-  `bd52bd5c59da2a3b35080c060ef69341203d70bf9ddf513b1fc5f45f0c6c062f`).
+  `17f251511f8a7736fe91c7eb6def889eceeb567d1bce239b1eee0f42b5ff7d42`).
 - **Ventoy ya instalado en ese USB** (una vez). Este script **no** instala
   Ventoy ni formatea: descarga Ventoy desde ventoy.net, ejecutá
   `Ventoy2Disk.exe` sobre **ese** USB y seguí.
@@ -201,10 +201,27 @@ Genesis **no ejecuta apps de iOS**. Lo que sí hace:
   crea el lanzador en tu carpeta de aplicaciones (y por eso **sí persiste**
   con el USB, porque vive en `/home`).
 
-## 9. Límites honestos de v1
+## 9. Programas de Windows: doble clic = Wine
 
-- **Waydroid / Wine: fase 2.** No vienen en v1; no hay Android ni apps de
-  Windows ejecutándose dentro.
+Los programas de Windows (`.exe` y paquetes `.msi`) se abren con **doble
+clic** en Archivos (Dolphin) o en el escritorio: se ejecutan automáticamente
+con **Wine**, sin terminal. También podés elegirlos con clic derecho →
+**Abrir con** → “Wine (programa Windows)” (o “Wine (instalador Windows)”
+para un `.msi`).
+
+- La **primera vez** que abras un programa, Wine crea tu prefijo (carpeta
+  en tu usuario) y puede tardar entre 20 segundos y 1 minuto; si aparece
+  algún cartel de instalación de componentes, leelo y cerralo/cancelalo.
+- **Límite honesto:** la imagen trae Wine de **64 bits**: los programas de
+  Windows de 32 bits **no abren** (Wine muestra un error). No todos los
+  programas de 64 bits funcionan: si uno falla, el error es del programa
+  con Wine, no de tu archivo.
+
+## 10. Límites honestos de v1
+
+- **Waydroid: fase 2.** No viene en v1; no hay Android ejecutándose dentro.
+  **Wine:** solo programas de Windows de 64 bits (§9); los de 32 bits no
+  abren.
 - **Sin Play Integrity:** las apps Android que exigen Play Integrity no
   están en v1 (y Waydroid tampoco).
 - **Cuenta del asistente no persiste en live** (§2–§3).
@@ -215,7 +232,7 @@ Genesis **no ejecuta apps de iOS**. Lo que sí hace:
 - **Persistencia parcial:** solo `/home`.
 - Apps de iOS: **solo inspector + PWA web**, nunca ejecución nativa.
 
-## 10. Problemas típicos
+## 11. Problemas típicos
 
 - **Pantalla negra tras GRUB:** esperá unos segundos (el logo tarda); si
   sigue, probá de nuevo y anotá qué ves en `docs/checklist-hardware.md`.

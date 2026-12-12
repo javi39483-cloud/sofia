@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Wine (instalador Windows)
+Name[es]=Wine (instalador Windows)
+Comment=Instalar paquete de Windows (.msi) con Wine
+Comment[es]=Instalar paquete de Windows (.msi) con Wine
+Exec=/usr/lib/wine/wine64 msiexec /i %f
+Icon=wine
+Terminal=false
+Categories=Utility;
+MimeType=application/x-msi;
+StartupNotify=true
