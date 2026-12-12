@@ -1,0 +1,82 @@
+#!/bin/sh
+# Genesis/Sofia Task 12: embed REAL OpenCode as resident mind.
+# Pinned official release binary, verified by SHA-256 in this hook
+# (tarball AND extracted binary). On any mismatch/download failure
+# the build FAILS LOUDLY — an unverified binary never ships.
+# Pin provenance (spike 2026-12-11, WSL):
+#   repo      anomalyco/opencode release v2.5.1
+#   tarball   opencode-linux-x64-baseline.tar.gz (glibc, baseline CPU)
+#   tarball   134247627 bytes
+#   tarball sha256 44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def
+#             (= upstream SHA256SUMS entry for that asset, verified)
+#   binary    /usr/bin/opencode (262 MB uncompressed)
+#   binary sha256 68a16c6e3c1ee6d1872bfdc8d5f42aeedfed863cfff3fc4a69e895678d9e025b
+# System policy + skill ship via includes.chroot:
+#   /etc/opencode/opencode.jsonc, /etc/opencode/skills/sofia-build-app/
+set -eu
+
+OC_VERSION="v2.5.1"
+OC_TARBALL="opencode-linux-x64-baseline.tar.gz"
+OC_TARBALL_SHA256="44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def"
+OC_BINARY_SHA256="68a16c6e3c1ee6d1872bfdc8d5f42aeedfed863cfff3fc4a69e895678d9e025b"
+OC_URL="https://github.com/anomalyco/opencode/releases/download/${OC_VERSION}/${OC_TARBALL}"
+OUT=/usr/bin/opencode
+
+for f in /etc/opencode/opencode.jsonc /etc/opencode/skills/sofia-build-app/SKILL.md \
+         /usr/share/sofia/tools/sofia_ops.py /usr/share/sofia/tools/sofia_pack.py; do
+  if [ ! -f "$f" ]; then
+    echo "E: sofia-opencode: required shipped file missing: $f" >&2
+    exit 1
+  fi
+done
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+echo "sofia-opencode: downloading pinned OpenCode ${OC_VERSION} (${OC_TARBALL})"
+if command -v curl >/dev/null 2>&1; then
+  curl -fsSL --retry 3 -o "$WORK/$OC_TARBALL" "$OC_URL"
+elif command -v wget >/dev/null 2>&1; then
+  wget -q -O "$WORK/$OC_TARBALL" "$OC_URL"
+else
+  python3 - "$OC_URL" "$WORK/$OC_TARBALL" <<'PYEOF'
+import sys, urllib.request
+req = urllib.request.Request(sys.argv[1], headers={"User-Agent": "sofia-build"})
+with urllib.request.urlopen(req, timeout=120) as r, open(sys.argv[2], "wb") as f:
+    while True:
+        chunk = r.read(1 << 20)
+        if not chunk:
+            break
+        f.write(chunk)
+PYEOF
+fi
+
+cd "$WORK"
+echo "${OC_TARBALL_SHA256}  ${OC_TARBALL}" | sha256sum -c - || {
+  echo "E: sofia-opencode: TARBALL sha256 MISMATCH (expected ${OC_TARBALL_SHA256})" >&2
+  exit 1
+}
+mkdir -p x
+tar xzf "$OC_TARBALL" -C x
+test -f x/opencode || { echo "E: sofia-opencode: tarball has no 'opencode' file at root" >&2; exit 1; }
+echo "${OC_BINARY_SHA256}  x/opencode" | sha256sum -c - || {
+  echo "E: sofia-opencode: BINARY sha256 MISMATCH (expected ${OC_BINARY_SHA256})" >&2
+  exit 1
+}
+install -m 0755 x/opencode "$OUT.new"
+mv "$OUT.new" "$OUT"
+chmod 755 "$OUT"
+
+VER=$("$OUT" --version 2>/dev/null || true)
+echo "sofia-opencode: installed $VER to $OUT"
+case "$VER" in
+  *"${OC_VERSION#v}"*) : ;;
+  *) echo "E: sofia-opencode: --version mismatch: '$VER' (expected $OC_VERSION)" >&2; exit 1 ;;
+esac
+# System config sanity: agent names present, share disabled.
+grep -q "sofia-constructora" /etc/opencode/opencode.jsonc || {
+  echo "E: sofia-opencode: sofia-constructora missing from system policy" >&2; exit 1; }
+grep -q '"share": "disabled"' /etc/opencode/opencode.jsonc || {
+  echo "E: sofia-opencode: share not disabled in system policy" >&2; exit 1; }
+echo "sofia-opencode: OpenCode ${OC_VERSION} embedded (tarball+binary sha256 verified, system policy present)"
+exit 0

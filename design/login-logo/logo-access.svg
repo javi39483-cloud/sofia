@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- SofIA OS-access master (staging proposal, gen_access_logo.py).
+     Classic mark: gradient squircle tile (#388CF8 -> #7A3FF2 ->
+     #FF5F9E), white rounded diamond, #388CF8 centre dot, baked-style
+     wordmark "SofIA" (IA capitals). NO star/sparkle, no subtitle in
+     boot sizes; the subtitle group below belongs ONLY to the 512px
+     hero lockup (SDDM large) - omit it in Plymouth/GRUB/<256px.
+     FONT NOTE: the <text> wordmark depends on viewer fonts
+     (Segoe UI Bold preferred, then DejaVu Sans Bold / Noto Sans Bold /
+     Cantarell Bold). The shipped raster PNGs are authoritative: they
+     bake the wordmark to pixels at supported sizes, exactly like the
+     current GRUB/Plymouth pipeline, so boot hosts need no font.
+     Clearspace: 0.25 x tile on all sides. Minimum sizes: lockup
+     64px wide (comfortable >=128px), tile-only 24px. -->
+<svg version="1.1" id="sofia-access" width="512" height="512"
+     viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <defs id="defs-access">
+    <linearGradient id="tilegrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" style="stop-color:#388CF8;stop-opacity:1"/>
+      <stop offset="0.52" style="stop-color:#7A3FF2;stop-opacity:1"/>
+      <stop offset="1" style="stop-color:#FF5F9E;stop-opacity:1"/>
+    </linearGradient>
+  </defs>
+  <g id="tile">
+    <rect x="120" y="25" width="271" height="271" rx="65"
+          style="fill:url(#tilegrad)"/>
+    <polygon id="diamond" points="250.0,80.7 251.5,79.3 253.1,78.4 254.7,78.0 256.3,78.0 257.9,78.4 259.5,79.3 261.0,80.7 335.3,155.0 336.7,156.5 337.6,158.1 338.0,159.7 338.0,161.3 337.6,162.9 336.7,164.5 335.3,166.0 261.0,240.3 259.5,241.7 257.9,242.6 256.3,243.0 254.7,243.0 253.1,242.6 251.5,241.7 250.0,240.3 175.7,166.0 174.3,164.5 173.4,162.9 173.0,161.3 173.0,159.7 173.4,158.1 174.3,156.5 175.7,155.0" style="fill:#ffffff"/>
+    <circle id="diamond-dot" cx="255.5" cy="160.5" r="27.1"
+            style="fill:#388CF8"/>
+  </g>
+  <g id="wordmark">
+    <text x="256" y="436" text-anchor="middle"
+          font-family="'Segoe UI','DejaVu Sans','Noto Sans',Cantarell,sans-serif"
+          font-size="126" font-weight="700" letter-spacing="0.8"
+          fill="#ffffff">SofIA</text>
+  </g>
+  <g id="subtitle-512-only">
+    <text x="256" y="468" text-anchor="middle"
+          font-family="'Segoe UI','DejaVu Sans','Noto Sans',Cantarell,sans-serif"
+          font-size="26" font-weight="400" letter-spacing="4"
+          fill="#E6E9FF">sistema operativo</text>
+  </g>
+</svg>

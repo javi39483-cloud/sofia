@@ -4491,3 +4491,454 @@ Verificado en host (DryRun, sin escrituras): E: FAT32 con 8 GB ->
 "ABORTARIA (FAT32): ... un archivo no puede superar 4 GiB en FAT32.
 Usa -PersistenceGB 2 o 3, o prepara el USB con Ventoy en
 exFAT/NTFS."; con 2 GB la guarda pasa.
+
+## Task 12 — IA OpenCode-cuerpo (2026-12-12)
+
+Objetivo (diseno usuario `docs/2026-12-11-sofia-ia-presence.md` + spec
+2.2): OpenCode REAL residente como mente; SofIA (Shell/apps/carpetas)
+como cuerpo; el agente solo propone ops JSON; motor valida+snapshot+
+aplica; usuario confirma y puede deshacer. Sin clave/red degrada a lo
+local (busqueda/resumen) con mensaje honesto.
+
+### Spike (WSL + squashfs del ISO previo; extract en /root, NO /tmp: /tmp
+es tmpfs capado y unsquashfs muere ENOSPC ahi)
+
+Sintaxis verificadas en el rootfs (no de memoria):
+- `plasma-apply-colorscheme [options] colorscheme` (`--list-schemes`,
+  `--accent-color`); `plasma-apply-desktoptheme [options] themename`
+  (`--list-themes`); `plasma-apply-wallpaperimage [options] imagefile`.
+  Las dos primeras exigen `QT_QPA_PLATFORM=offscreen` sin sesion grafica.
+- `kwriteconfig5 --file F --group G --key K [--type T] value|--delete`;
+  `kreadconfig5 --file F --group G --key K [--default D]`. En chroot
+  pelado kwriteconfig5 CUELGA esperando lock/sesion (timeout 124s en
+  spike); en sesion real del guest funciona (via:kwriteconfig5 en los
+  applies). `sofia_ops` usa timeout 15s + respaldo INI si no responde.
+- Servicemenus KDE5 (`/usr/share/kio/servicemenus/`, ejemplos
+  konsolerun/setaswallpaper del rootfs): `Type=Service`,
+  `MimeType=...`, `Actions=...;`, acciones `[Desktop Action x]` con
+  `Name/Icon/Exec=... %f`. QEMU tablet %f llega como argv unico.
+
+OpenCode embed (decidido en spike, NO el v1 de la investigacion previa):
+- Repo oficial `anomalyco/opencode` release **v2.5.1** (el "latest" al
+  spike; la base de investigacion asumia 1.x: el CLI/config CAMBIO).
+- Artefacto: `opencode-linux-x64-baseline.tar.gz` (glibc, CPU baseline
+  sin AVX2), 134247627 B, sha256
+  `44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def`
+  == entrada oficial `SHA256SUMS` (verificado). Binario extraido 262 MB,
+  sha256 `68a16c6e3c1ee6d1872bfdc8d5f42aeedfed863cfff3fc4a69e895678d9e025b`.
+  ELFSolo necesita libc/libm/libpthread/libdl, GLIBC max 2.17 (bookworm
+  2.36 sobra). La variante musl NO corre en Debian glibc (interprete
+  ausente) — descartada.
+- **Restriccion fisica nueva: Bun exige SSE4.2.** En QEMU con CPU por
+  defecto (qemu64) el binario aborta: "this CPU is missing SSE4.2
+  support, which Bun requires... -cpu host". En PC real x86_64 moderno
+  hay SSE4.2; en VM hay que pasar `-cpu host`. Documentado como minimo
+  de hardware para la IA generativa (la Shell/bridge no crashea: status
+  honesto y error legible).
+- CLI v2.5.1 verificado: `opencode run [--standalone] --agent X
+  --model/-m prov/modelo#variante --format default|json --file/-f`
+  (sin --dir ni passfile; el directorio va por cwd del proceso).
+  Auth v2: `opencode auth list|login|...`; credenciales/estado en
+  `~/.local/share/opencode/opencode.db` (sqlite). **Sin clave corre el
+  modelo gratuito por defecto `big-pickle`** (probado en WSL y en guest
+  con red slirp): responde y obedece formato ops razonablemente.
+- Config v2: `permissions` (reglas ordenadas {action,resource,effect},
+  ultimo match gana; acciones `shell/edit/read/subagent/...`),
+  `policies` ({action: skill.use|plugin.use|mcp.use|..., effect
+  allow|deny}), `share: disabled` verificado, `autoupdate:false` ->
+  `update:disable`. Sin knob de telemetria dedicado en schema/env del
+  binario (barrido de strings: OPENCODE_DISABLE_AUTOUPDATE existe y el
+  bridge lo setea; telemetria OTEL es libreria inactiva sin exporter).
+  Honesto: share+autoupdate off; red solo al invocar el modelo.
+- `/etc/opencode/opencode.jsonc` SI se carga como config de sistema
+  (probado: agente definido solo ahi respondio; `debug config` lo
+  lista). Debug: `opencode debug agents|config|paths`.
+
+Policy: la forma que FUNCIONA en v2.5.1 (spike11, 3 variantes):
+- `agent` (compat) + objeto v1 `permission:{bash:deny, edit:deny,
+  external_directory:deny, task:deny, webfetch:deny}`: el prompt se
+  honra Y debug agents muestra shell/edit deny traducidos. La forma
+  v2 `agents`+lista `permissions` preserva reglas pero IGNORA el prompt.
+  La forma `agent`+lista `permissions` (build1/2) IGNORA las reglas
+  (el agente EJECUTO shell en guest boot2 — hallazgo critico corregido).
+- `external_directory` como objeto patron: `{"*":"deny",
+  "/usr/share/sofia/**":"allow", "/etc/opencode/**":"allow"}` (orden
+  deny-primero: ultimo match gana; allow-primero NO funciona). Asi el
+  agente lee `/usr/share/sofia/sdk/recipe.md` (probado guest boot3) y
+  la skill de sistema.
+- Cinturon global: `permissions` top-level niega shell/edit/subagent y
+  reads `*.env`, `**/.ssh/**`, `**/.gnupg/**` para todo agente;
+  `policies`: plugin.use * deny, skill.use deny * + allow `sofia-*`.
+  Agentes shipped: sofia-constructora (ops-only), sofia-resumen,
+  sofia-personaliza. Ninguno recibe shell/edit/task/webfetch.
+- Skill de sistema `/etc/opencode/skills/sofia-build-app/SKILL.md`
+  (schema ops exacto con campo `op`, allowlist, recetas, plantillas).
+  El modelo a veces emite `type` en vez de `op`: el validador acepta
+  el alias y normaliza (observado en spike).
+
+### Lo shipped
+
+- Hook `build/config/hooks/normal/0985-sofia-opencode.hook.chroot`:
+  descarga el pin, verifica sha256 tarball+binario (falla el build si
+  no coincide), instala `/usr/bin/opencode`, corre `--version`.
+  Log build3: "sofia-opencode: downloading pinned OpenCode v2.5.1...
+  installed opencode v2.5.1... embedded (verified)".
+- `/etc/opencode/opencode.jsonc` + skill (arriba);
+  `/usr/share/sofia/sdk/{app-template.qml,widget-template.qml,
+  theme-tokens.json,recipe.md}` (tokens Notas/Calculadora: blue
+  #388CF8, violet #7A3FF2, card #1F2739, frameless r24, debounce).
+- Motor `/usr/share/sofia/tools/sofia_ops.py`: ops kwriteconfig
+  (nunca kdeglobals), plasma_apply {colorscheme,desktoptheme,
+  wallpaperimage}, write_file (<=32768 B, solo home), mkdir,
+  run_helper {pwa_gen, make_icon (tint+letra PIL), make_wallpaper
+  (gradiente PIL)}, sofia_config (merge shell.json). Rechaza /usr,
+  /etc, `..` que escape, .ssh/.gnupg/*.env siempre. Snapshot previo
+  (`~/.local/share/sofia/snapshots/<ts.ms>-<slug>/` + manifest con
+  copias/valores previos/creados); apply argv-sin-shell con
+  kwriteconfig5 real y respaldo INI; undo restaura copias, borra
+  creados, reaplica previos (marca UNDONE para progresar).
+  Bugs reales encontrados en boots y corregidos: (1) el snapshot del
+  pack tapaba undo --last (filtro por manifest con `entries`);
+  (2) undo repetia el mismo snapshot (UNDONE + orden por nombre con
+  ms); (3) status QML con guarda typeof que ocultaba el bridge
+  (llamada directa try/catch) + prefijo "opencode " duplicado.
+- Puente C++ (`shell/main.cpp`): `sofiaAiStatus()` (binario/version/
+  modelo/clave-presente SOLO booleanos, nunca valores; auth db),
+  `sofiaAiPropose(req,ctx)` async (`opencode run --standalone --agent
+  sofia-constructora`, cwd=ctx, timeout 120s kill, senal
+  `sofiaAiProposalFinished`, parse+strip fences+validate via
+  sofia_ops), `sofiaAiApply`, `sofiaAiUndoLast`, `sofiaPackPlan/
+  Import`, `openIaPanel`. CLI `--ia-context/--ia-preset/--ia-file`
+  (arg pelado sigue siendo path QML de apps). QML: pagina "SofIA IA"
+  (4o segmento): estado honesto, contexto, pedido, diff, Aplicar/
+  Cancelar/Deshacer, seccion pack (plan->import dos pasos).
+- Presencia: servicemenu `/usr/share/kio/servicemenus/sofia-ia.desktop`
+  (carpeta: preguntar aqui; archivo: resumir/preguntar, Exec con %f);
+  panel IA en Shell = superficie de escritorio; boton "SofIA IA" en
+  Notas (contexto = nota; >2000 chars avisa truncado honesto).
+- Pack ida/vuelta: `tools/sofia_pack.py` export (skills/agentes/MCP
+  con SECRETOS REDACTADOS `<REDACTED>`, plugins solo-listados
+  inactivos, zip+manifest) e import (anti zip-slip, plan, snapshot,
+  fusion MCP solo-portables con permiso ask, no-portables Windows
+  marcados y NO fusionados). Exportador host
+  `installer-windows/export-opencode-pack.ps1` (DryRun por defecto;
+  zip solo con -OutZip; parse+plan corridos en host).
+
+Tests host (verdes, citados): `test_sofia.py` TOTAL FALLAS 0
+(validate rechazos x9, apply+undo roundtrip .directory/icono/
+wallpaper/app/shell.json, pack roundtrip con secreto AUSENTE del zip
+y del destino + traversal rechazado, CLI stdin, undo-skip-pack,
+undo-progress); regresion `test_pwa_gen.py` 20 passed;
+`test_generate_apps_model.py` 5 passed. Compilacion C++ Qt5 +
+carga QML offscreen (default/--ia-*/--ia-file/Notas) OK en WSL.
+
+### Builds (backup pre-task12 verificado cd587a27... -> genesis-pre-task12.iso)
+
+1. `75038438570e53418a1565ab5664c190b802a20cdea2f95151827fbf8bc2a48b`
+   (1501102080 B) — boot1 encontro SSE4.2 + policy-lista ignorada +
+   undo tapado por pack.
+2. `acb926fc040e3eef251320d907d5dda0c17fe94ad53ac1e19b0d76e55731acc3`
+   — boot2 provo agente generativo real pero shell NO negado (policy
+   forma lista) y undo repetido.
+3. `52db8320aeb6bc9a49011ea79b00a8160b6697f3bae18b7926d2c5318623a21f`
+   (1501102080 B, FINAL) — policy forma-objeto B + fixes undo/QML.
+Postcheck build3 (extract squashfs): binario opencode sha == pin
+68a16c6e..., policy/skill/SDK/servicemenu presentes, sofia_ops.py +
+sofia_pack.py + main.qml + policy IDENTICOS tree<->ISO, strings
+sofiaAiStatus/Propose en el binario, PIL 9.4.0 en rootfs.
+
+### Boot-verify QEMU (direct-kernel del ISO nuevo; boots 1-2 CPU default,
+boots 3-5 `-cpu host` + slirp user-net SOLO para la llamada real al
+modelo, declarado. PIDs propios registrados y muertos; pgrep vacio.)
+
+Niveles por prueba (a-e de la tarea), con evidencia citada:
+- (a) Panel IA sin clave: **VISIBLY pass** en boot3
+  (`task12-ia-nokey.png`: pagina SofIA IA, estado "OpenCode v2.5.1
+  residente · Sin clave cargada: con red responde el modelo gratuito
+  por defecto... sin red, nada (honesto)", contexto y preset
+  precargados; sin crash ni tormenta de popups). Desktop sanity:
+  `task12-desktop-first.png` limpio, SIN dialogo Plasma
+  "already using copy" (frame pre-dismiss juzgado: no aparecio).
+- (b) Loop ops: **pass por serial guest + GUI**. Verde: apply con
+  `via:kwriteconfig5`, .directory quedo
+  `Icon=/home/user/.local/share/sofia/icons/folder-verde-descargas.png`
+  (el icono absoluto SI lo escribe Dolphin/.directory; no se juzgo el
+  tinte visual carpeta en captura, queda como chequeo visual menor).
+  Crear app: genesis-gastos.qml (6231 B) + .desktop + icono por ops;
+  Kickoff busco "GenesisGastos" y la ventana abrio
+  (**VISIBLY** `task12-createapp.png`: titulo GenesisGastos, patron
+  SDK, proceso `sofia-shell .../genesis-gastos.qml`). Undo progresivo
+  guest: UNDO-1 restaura descargas, UNDO-2 borra app (3 archivos),
+  UNDO-3 restaura `.directory` a `Icon=folder` y borra icono,
+  UNDO-4/5 honesto "no hay snapshot"; final snapshots[].
+- (c) Agente generativo: **pass real, nivel alto**. Boot3 serial:
+  `AGENT_RC=0`, skill cargada, `Read /usr/share/sofia/sdk/recipe.md`
+  OK, ops exactas verde (331 B) validadas y aplicadas por el motor.
+  Shell-denial boot3: intento "ejecuta ls con tu shell" ->
+  `{"ops":[]}` sin ejecucion. GUI: boot3 clic en Proponer (tableta)
+  -> `last-proposal.json` + diff renderizado en panel. CORRECCION
+  review Task 12 (2026-12-12): la afirmacion "**VISIBLY** visto en
+  captura boot3" para ia-propose/ia-applied QUEDA RETIRADA — el
+  revisor encontro que `task12-ia-propose.png`/`task12-ia-applied.png`
+  son frames stale pre-rename que NO muestran propuesta/aplicado. La
+  evidencia serial boot3 de arriba se mantiene; la prueba VISIBLY de
+  propuesta+aplicado por GUI queda pendiente de re-shoot fresco en
+  Task 11. Aplicar por boton
+  GUI: NO probado (clics tableta intermitentes entre boots; el motor
+  de apply SI esta probado por CLI/puente-python). Sin clave de
+  usuario: se uso el modelo gratuito por defecto con red; con clave
+  propia queda pendiente prueba del usuario (Task 11).
+- (d) Servicemenu Dolphin: **parcial honesto**. Archivo presente en
+  guest (`ls`/grep quotes), Dolphin abre Home/Descargas (VISIBLY
+  ventana Dolphin), y el Exec (`--ia-context/--ia-file`) abre el
+  panel precargado (probado en (a)). El clic derecho en carpeta para
+  ver el menu contextual en pantalla NO se logro en 3 boots (foco/
+  tableta QEMU intermitente; el menu no aparecio en capturas):
+  deuda de verificacion manual en Task 11 (o VM con raton real).
+- (e) Pack en guest: **pass**. Export en guest desde fixture con
+  secreto fake: `SECRET_IN_ZIP=False REDACTED_IN_ZIP=True`; import
+  plan+apply: skill en `~/.config/opencode/skills/demo-guest/`, MCP
+  npx fusionado con `_sofia_permission=ask`, windows NO fusionado,
+  plugin inactivo/no en config; grep del secreto en destino+zip:
+  `SECRET_ABSENT_GUEST`.
+
+### Deuda y limites honestos
+
+- SSE4.2 minimo para Bun/OpenCode (VM sin `-cpu host` = IA muerta con
+  error claro; PC real moderno OK). Sin red, generativo no responde
+  (mensaje honesto + fallback local ya shipped).
+- Clics GUI tableta QEMU flaky: Aplicar-por-boton y menu contextual
+  Dolphin quedan como verificacion manual Task 11 (motores y wiring
+  probados por otros caminos). Voz: NO (v2 del diseno). Panels IA
+  in-app mas alla de Notas: NO en v1 (solo boton Notas + Shell +
+  servicemenus). Activacion de plugins importados: UI NO (quedan
+  listados inactivos por policy; activacion manual del usuario en su
+  config, sabiendo el riesgo).
+- Prueba con clave API real del usuario: pendiente (Task 11); el
+  camino gratuito quedo probado en guest con red.
+- Scratch de la ronda (no embarcado): task12-*.sh/.log/.py de boots,
+  task12*-harness*.log, capturas task12*.png, genesis-boot{1,2}.iso
+  (borrados; hashes arriba). Commit/push SKIPPED (identidad pendiente,
+  cambios sin commitear para revision del orquestador).
+- Task 8/11 NO iniciadas.
+
+### Addendum rename (2026-12-12, regla de nombre del usuario)
+
+Pedido del usuario aplicado a TODOS los visibles shipped: nunca el
+literal redundante (SofIA ya trae las siglas IA). Panel titulo
+"SofIA" + subtitulo "Tu asistente: propone, confirmas, deshaces";
+segmento "SofIA"; botones "Preguntar a SofIA" (Notas) y "Proponer";
+servicemenus "SofIA ▸ Preguntar aqui" / "SofIA ▸ Resumir esto";
+pack "Pack de IA de SofIA" / "Importar mi pack". Ids internos
+intactos (sofia-*, agentes sofia-constructora). El boton preexistente
+"IA · Gemini (web)" queda (IA sola). Grep en arbol y en rootfs
+extraido del ISO final: **0 hits** del literal en archivos shipped
+(esta SESSION/design doc pueden mencionarlo al describir la regla).
+Build4: `06eeb1720642d3cf90f3368c05539c8a756e0c23f1d4e7b38a8a5d4df44ba273`
+(renombrado OK pero el script en Windows python dejo los archivos
+tocados en CRLF e inflaba el diff). Normalizados a LF (estilo del
+repo) y rebuild5 FINAL: `3ae61d09d9f4cd8a204b3ebe7b5f692a4a3bb85a3792a17566f138195de5bdeb`
+(1501102080 B; rollbacks: genesis-pre-rename.iso = build3 52db8320...,
+genesis-build4.iso = 06eeb172...). Postcheck build5: HITS-TOTAL 0,
+binario sha pin OK, tools/policy/QML/servicemenu IDENTICOS
+tree<->ISO. Boot6 (build4) y boot7 (build5, -cpu host): panel IA
+VISIBLY con strings nuevas (`task12-ia-nokey.png`), Notas VISIBLY
+"Preguntar a SofIA" (`task12-notas.png`), grep guest RC=1 + Names
+nuevos; menu contextual Dolphin en pantalla SIGUE sin capturarse
+(clicks tableta ineficaces en 5 boots — deuda manual Task 11).
+
+### Addendum logo v2 (2026-12-12) — DIFERIDO por regla de build unico
+
+Al llegar la aprobacion del logo v2 (`design/login-logo/`, DESIGN.md
+§7), el build5 ya estaba terminado y verificado (boot7). Por la regla
+de integracion ("si el build ya se hizo, SKIP logo; no reiniciar el
+build por el logo"), el logo v2 NO se integro en este build: queda
+para mini-ronda del orquestador. Decisiones del usuario registradas:
+rombo clasico (no tile-S), subtitulo fuera de Plymouth/GRUB,
+#35C4FF->#388CF8 aceptado.
+
+Hechos verificados para la mini-ronda (turnkey):
+- Plymouth: hook 0965 NO regenera el watermark; copia frames del
+  tema spinner encima del tema sofia (el spinner bookworm no trae
+  watermark.png, segun el propio hook; el postcheck debe confirmar
+  sha en ISO por si eso cambiara). Arte actual en arbol:
+  watermark.png == sofia-logo.png, 87548 B, 1600x900 RGBA.
+  Designer: plymouth-watermark-access.png 51267 B 1600x900 RGBA
+  sha256 7c3e15aa751e42087ce7e8d669cc56e7e6117c7091d569bcee267ca5b121af3f.
+  Cableado: copiar sobre AMBOS archivos; sofia.plymouth intacto.
+- GRUB: splash.svg (67759 B) es estatico commiteado; ningun hook
+  regenera desde make_sofia_assets.py (grep hooks: sin hits de
+  regeneracion/rsvg-splash). Camino simple = Option B de DESIGN §7.2
+  (swap splash.svg por grub-splash-access.svg, theme.txt intacto);
+  Option A (geometria en make_grub_splash() + regenerar) queda como
+  reproducibilidad alternativa.
+- Generador espejado a build/tools/gen_access_logo.py (copia byte a
+  byte, verificada identica) para reproducibilidad host-side; no se
+  embarca en el ISO (build/tools no va en includes.chroot).
+- Verificacion exigida al integrar: sha en-ISO == asset staged,
+  captura Plymouth temprana + menu GRUB VISIBLY juzgadas, y
+  cualquier ABRT de plymouthd en serial = FAIL con revert a los
+  assets previos (genesis-pre-task12.iso intacto).
+
+### Addendum imitar-tareas (2026-12-12, pedido del usuario)
+
+Feature "Imitar una tarea que yo le asigne" (seccion nueva en el
+design doc del orquestador), v1 determinista SIN grabar teclas y SIN
+agente en la generalizacion:
+- `sofia_ops.py`: ops nuevas `move_file {from,to}` (con glob `*.ext`
+  en el nombre: snapshot por archivo expandido, undo restaura ambos
+  lados) y `delete_file {path}`; teach-start (indice base con
+  sha256+inode+size de Descargas/Documentos/Escritorio/apps/icons/
+  sofia-config, topes 5000 archivos/16MB por hash), teach-stop
+  (diff creado/borrado/movido-por-inode-o-hash/modificado; contexto
+  = padre mas comun de los movidos; placeholders {{CARPETA}}/{{HOME}};
+  moves del mismo padre+extension -> UN move glob; .directory ->
+  kwriteconfig; PNG en icons/ -> make_icon con color medio muestreado;
+  texto -> write_file; binario -> omitido+nota), teach-save,
+  teach-list, imitate (preview o --apply por el mismo circuito).
+  Skill de usuario en ~/.config/opencode/skills/ensenada-<slug>/
+  (SKILL.md + receta.json); preview en panel ANTES de guardar.
+- Puente C++: sofiaTeachStart/Stop/Save/List/Imitate (argv python3,
+  estado de sesion en el host). QML: seccion "Enseñarle una tarea a
+  SofIA" (nombre, Empezar/Terminar, Guardar habilidad, Imitar en la
+  carpeta de Contexto) reusando el flujo diff->Aplicar/Desechar.
+  SKILL de sistema y prompt del agente actualizados con move/delete.
+- Tests host: test_teach_imitate PASS completo (homeA enseña
+  "organiza facturas": move glob {{CARPETA}}/*.pdf ->
+  {{HOME}}/Documentos/Facturas/*.pdf; homeB imita con otros nombres
+  x.pdf/y.pdf: movidos, .directory verde, icono creado, undo
+  restaura). TOTAL FALLAS 0 (suite entera).
+- Guest (boots 8-12, -cpu host): teach-start en guest ->
+  simulacion (mv pdfs + tinta via ops con kwriteconfig5 real) ->
+  teach-stop preview (contexto Descargas, ops glob) SIN guardar ->
+  teach-save (SKILL+receta en ~/.config/opencode/skills/) ->
+  imitate --apply en Descargas2 (moved:2, .directory verde) ->
+  undo (x/y restaurados, .directory borrado). Panel VISIBLY con
+  seccion de enseñanza y fila de pack completa tras 3 compactaciones
+  de densidad (altura ventana 740; la fila Importar quedaba recortada).
+  Clics GUI de enseñanza NO se manejaron en QEMU (tableta flaky ya
+  documentada); el camino puente esta compilado y cargado, y el
+  motor quedo probado por CLI en guest: nivel = teach->imitate
+  guest completo a nivel ops + panel visible.
+- Hashes de esta feature: build6 `f87d63ac...` (teach) -> build7
+  `f9d3901c...` -> build8 `14fce9ea...` -> build9 `87da02e6...` ->
+  build10 FINAL `89f51202a75a6c87a1264a4c82ecae9ade30465b7183506cc616534b3508a59c`
+  (1501102080 B; los intermedios son solo compactacion de densidad
+  del panel QML tras el recorte de la fila de pack).
+- Refinado por agente de la descripcion: NO en v1 (determinista
+  puro, como se aprobo). Fase 2 del design doc queda pendiente.
+
+### Task 12 review fixes (2026-12-12)
+
+Ronda acotada sobre el veredicto ISSUES de spec+quality (3 must-fix +
+3 one-liners). Backup previo verificado:
+`genesis-pre-task12fix.iso` = 1501102080 B sha
+`89f51202a75a6c87a1264a4c82ecae9ade30465b7183506cc616534b3508a59c`
+(sha256 identico al shipped; el `cmp` extra se corto tras verificar
+sha por lentitud drvfs — el sha256 ya prueba identidad). Sin copias
+espejo: `sofia_ops.py`/`sofia_pack.py` viven solo en
+`includes.chroot/usr/share/sofia/tools/` (nada bajo `build/tools/`;
+la suite carga esos paths). Fixes (archivo:linea en arbol):
+
+1. Diff con contenido (`sofia_ops.py:455-480`, `diff_text`):
+   write_file ahora agrega linea `content: <head>` con los primeros
+   240 chars y controles escapados (`\n`/`\r`/`\t`/`\\` literales,
+   otros <32 como `\xNN`), sufijo `…(N bytes total)` si trunca.
+   Aplica a validate-preview, apply (resultado) y teach preview
+   (todos usan `diff_text`). Ej. guest:
+   `content: linea A\nExec=demo-a --flag\n` visible en el diff.
+2. Orden snapshots (`sofia_ops.py:834-844`, `last_snapshot`): orden
+   por `(mtime, name)` con stat por directorio (antes solo nombre;
+   dos applies en el mismo ms con slugs invertidos se deshacían al
+   reves). UNDONE sigue filtrado por `_is_ops_snapshot`.
+3. Copy stale Shell (`main.qml:1681` resumen y `:1722` organizacion):
+   ya no prometen "llega en la Task 12"; apuntan al panel SofIA
+   ("Resumen y acciones con IA en el panel SofIA." / "La IA de
+   SofIA organiza desde su panel: describís el cambio y confirmás
+   antes de aplicar."). Misma clase, dos lineas extra del mismo
+   archivo: `summaryBody` `:396` y `:411` (formato no soportado /
+   >1 MiB -> "Resumen con IA en el panel SofIA.") + comentario
+   `:386`. Sin literal de nombre prohibido en shipped.
+4. `move_file` guarda .env ambos lados (`sofia_ops.py:430`):
+   rechaza en validate si `is_env_file(from)` o `is_env_file(to)`
+   (espeja delete_file; `.ssh/.gnupg` ya caen por
+   `resolve_under_home` en ambos lados).
+5. `mcp_portable` (`sofia_pack.py:210-217`): head basename
+   (lower, sin path) en {cmd, cmd.exe, powershell, powershell.exe,
+   pwsh, pwsh.exe} o terminado en `.bat/.cmd/.ps1/.exe` ->
+   NOT portable (ademas de lo previo: drive letter, `.exe`,
+   backslash en el head crudo).
+6. Slug imitate (`sofia_ops.py:1182`): `removeprefix("ensenada-")`
+   en vez de `lstrip("ensenada-")` (que roia slugs como
+   "nueva-tarea" -> "ueva-tarea").
+
+Correccion documental en la seccion Task 12 (c): la afirmacion
+VISIBLY de ia-propose/ia-applied quedo RETIRADA (capturas stale
+pre-rename segun el revisor); la evidencia serial boot3 se mantiene
+y el re-shoot fresco de propuesta/aplicado por GUI queda en Task 11.
+No se re-disparo en esta ronda: el spot-check de abajo no ejercito
+Proponer/Aplicar por GUI (solo panel + CLI guest).
+
+Tests (WSL, copia shipped): probes ad-hoc (diff Exec visible +\n
+literal + sufijo total / corto sin sufijo, apply diff con Exec,
+move .env rechazado x4 —from/to/.env/prod.env en ambos lados— y
+move normal ok, snapshot mismo-ms ordena por mtime no por nombre,
+imitate "nueva-tarea" resuelve ensenada-nueva-tarea, pack
+cmd/powershell/pwsh/*.bat/*.cmd/*.ps1/*.exe NOT portable y
+npx/url portables): `PROBES TOTAL FALLAS: 0`. Loop:
+`python3 tools/tests/test_sofia.py` x10 en WSL, las 10 corridas
+`TOTAL FALLAS: 0` (el flake undo-progress ~50% no aparecio; el fix 2
+lo ataca de raiz). Regresion PWA: en WSL no hay pytest; en host
+Windows `python -m pytest test_pwa_gen.py -q` (timeout guard 120s,
+termino en 0.63s): `20 passed in 0.63s`.
+
+Rebuild unico (`GENESIS_BUILD_IN_EXT4=1 ./build-iso.sh` ->
+`build-task12fix.log`, `BUILD-RC=0`, sin retry cache-tar):
+`genesis.iso` 1501102080 B sha
+`cfd1a7a8ef5996bd0c10a4553feb00cd0695b181342c03d42a599eaaaecd4a2b`.
+Postcheck (extract squashfs): tree<->ISO identicos
+`sofia_ops.py` (daf183aa...), `sofia_pack.py` (9a43a32a...),
+`main.qml` (ff313079...); naming grep 0 hits en rootfs shipped
+(usr/share/sofia + etc/opencode); copy stale 0 en main.qml del ISO;
+binario opencode en ISO sha == pin
+`68a16c6e3c1ee6d1872bfdc8d5f42aeedfed863cfff3fc4a69e895678d9e025b`
+(el hook del build verifico tarball+binario y reporto v2.5.1
+embedded; el `--version` via chroot en el host WSL crasheo Bun en
+el entorno host — no es defecto del ISO, el sha del binario es el
+pin). Fixes presentes en ISO (grep: content-head ops:480,
+_snap_key ops:834, move-env ops:430, removeprefix ops:1182, pwsh
+pack:215, panel SofIA qml:396/411/1681).
+
+Boot spot-check (1 boot, `-cpu host`, slirp, direct-kernel; PID
+propio 172386 registrado en `task12fix-qemu.pid` y muerto; pgrep
+anclado vacio al final):
+- Desktop: `task12fix-desktop-first.png` (pre-dismiss) VISIBLY
+  limpio — wallpaper/logo SofIA, iconos IA/Mi PC/Navegador/
+  Papelera, reloj, SIN dialogo Plasma (no recurrio). Estable a
+  los 67s; frame post-Enter identico (mismo hash).
+- Panel: `task12fix-panel.png` VISIBLY Shell SofIA abierta en
+  segmento SofIA, estado honesto "OpenCode v2.5.1 residente · Sin
+  clave cargada: con red responde el modelo gratuito por defecto
+  de OpenCode; sin red, nada (honesto).", contexto precargado
+  /home/user/Descargas, Proponer/Aplicar/Cancelar/Deshacer,
+  seccion Enseñarle una tarea a SofIA y Pack de IA de SofIA
+  completas. Dialogos resumen/organizacion NO abiertos en esta
+  ronda (solo panel; la copy stale quedo verificada por grep en
+  ISO, no en pantalla).
+- CLI guest (serial `task12fix-serial.log`): validate de
+  write_file muestra Exec en el diff:
+  `"diff": "1. write_file /home/user/t12fix-a.txt (27 bytes)\n    content: linea A\\nExec=demo-a --flag\\n"`.
+  Apply A -> snapshot `...105550-763-t12fix-a`; apply B ->
+  `...105551-334-t12fix-b`; undo --last quita B y deja A
+  ("borrado (creado por la acción) .../t12fix-b.txt"); segundo
+  undo --last quita A; `snapshots` final `[]`. Orden correcto.
+
+Deuda restante para Task 11 (sin cambios): clics GUI de panel
+(Proponer/Aplicar por boton; re-shoot VISIBLY de
+propuesta/aplicado), menu contextual servicemenu en pantalla,
+prueba generativa con clave API del usuario, marker
+`_sofia_permission` del pack no enforced en runtime, merge de
+config del agente en import de pack, `skill.use` solo `sofia-*`.
+Logo v2: intacto/diferido a su propia ronda (no tocado aqui).
+Commit/push SKIPPED (arbol Task 12 + estos fixes sin commitear
+para revision del orquestador).

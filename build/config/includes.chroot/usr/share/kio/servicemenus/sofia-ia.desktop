@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Service
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+MimeType=inode/directory;*/*;
+Actions=sofiaPreguntar;sofiaResumir;
+X-KDE-Priority=TopLevel
+
+[Desktop Action sofiaPreguntar]
+Name=SofIA ▸ Preguntar aqui
+Name[es]=SofIA ▸ Preguntar aqui
+Icon=dialog-information
+Exec=/usr/bin/sofia-shell --ia-context=%f
+
+[Desktop Action sofiaResumir]
+Name=SofIA ▸ Resumir esto
+Name[es]=SofIA ▸ Resumir esto
+Icon=dialog-information
+Exec=/usr/bin/sofia-shell --ia-file=%f

@@ -14,7 +14,7 @@ Window {
     id: root
     visible: true
     width: 920
-    height: 656
+    height: 740
     x: Screen.width / 2 - width / 2
     y: Screen.height / 2 - height / 2
     color: "transparent"
@@ -35,6 +35,17 @@ Window {
     property string summaryTitle: ""
     property string summaryBody: ""
     property bool organizeConfirmVisible: false
+    // ---- SofIA (Task 12) ----
+    property string iaStatusText: "Comprobando OpenCode residente…"
+    property bool iaBusy: false
+    property string iaOpsJson: ""
+    property string iaDiffText: ""
+    property string iaResultText: ""
+    property string iaPackText: ""
+    property bool iaPackPlanShown: false
+    property string iaPackPlannedPath: ""
+    property string iaTeachText: "Flujo: Empezar a enseñar, hacé la tarea una vez, Terminar y crear habilidad. Nada se guarda sin tu Guardar."
+    property bool iaTeachPending: false
 
     readonly property color sofiaBlue: "#388CF8"
     readonly property color sofiaViolet: "#7A3FF2"
@@ -138,6 +149,231 @@ Window {
         }
     }
 
+    // ---- SofIA: honest status, propose (async), apply, undo ----
+    function refreshIaStatus() {
+        // NOTE: no typeof-method guard here — direct call in try/catch
+        // (a typeof guard misfired in the guest boot1 and hid a working
+        // bridge; honest error text comes from the catch).
+        if (typeof bridge === "undefined" || !bridge) {
+            iaStatusText = "Puente IA no disponible en este host.";
+            return;
+        }
+        try {
+            var s = JSON.parse(bridge.sofiaAiStatus());
+            if (!s.binaryPresent) {
+                iaStatusText = "OpenCode no está instalado en esta imagen: la IA generativa no está disponible; quedan la búsqueda local y el resumen local.";
+                return;
+            }
+            var line = "OpenCode " + (s.version !== "" ? s.version : "") + " residente ✓";
+            if (s.modelConfigured && s.model !== "")
+                line += " · Modelo configurado: " + s.model;
+            else if (s.keyPresent || s.authStorePresent)
+                line += " · Clave/sesión presente (el modelo por defecto se elige solo)";
+            else
+                line += " · Sin clave cargada: con red responde el modelo gratuito por defecto de OpenCode; sin red, nada (honesto).";
+            iaStatusText = line;
+        } catch (e) {
+            iaStatusText = "No se pudo leer el estado de OpenCode (" + e + "). Si ves esto, el binario de la Shell no coincide con el QML: reinstala la imagen.";
+        }
+    }
+
+    function proposeIa() {
+        if (iaBusy) return;
+        var req = iaReqField.text.trim();
+        if (req === "") { iaResultText = "Escribí un pedido primero (ej.: pon la carpeta Descargas en verde)."; return; }
+        if (typeof bridge === "undefined" || !bridge) {
+            iaResultText = "Puente IA no disponible en este host.";
+            return;
+        }
+        iaBusy = true;
+        iaOpsJson = "";
+        iaDiffText = "";
+        iaResultText = "SofIA está pensando… (hasta 2 minutos; si no hay clave/red puede fallar honestamente y queda lo local).";
+        try {
+            bridge.sofiaAiPropose(req, iaCtxField.text.trim());
+        } catch (e) {
+            iaBusy = false;
+            iaResultText = "No se pudo lanzar la propuesta IA: " + e;
+        }
+    }
+
+    function applyIa() {
+        if (iaOpsJson === "") { iaResultText = "No hay propuesta para aplicar. Pedí un cambio con Proponer."; return; }
+        if (typeof bridge === "undefined" || !bridge) {
+            iaResultText = "Puente IA no disponible en este host.";
+            return;
+        }
+        try {
+            var r = JSON.parse(bridge.sofiaAiApply(iaOpsJson));
+            if (r.ok) {
+                iaResultText = "Aplicado ✓ Snapshot: " + r.snapshot + " (Deshacer arriba revierte).";
+                iaOpsJson = "";
+            } else {
+                iaResultText = "No se pudo aplicar: " + (r.error ? r.error : JSON.stringify(r).slice(0, 400));
+            }
+        } catch (e) {
+            iaResultText = "Error al aplicar: " + e;
+        }
+    }
+
+    function undoIa() {
+        if (typeof bridge === "undefined" || !bridge) {
+            iaResultText = "Puente IA no disponible en este host.";
+            return;
+        }
+        try {
+            var r = JSON.parse(bridge.sofiaAiUndoLast());
+            if (r.ok && r.notes)
+                iaResultText = "Deshecho ✓ " + r.notes.join(" · ");
+            else
+                iaResultText = "Nada para deshacer o falló: " + (r.error ? r.error : "");
+        } catch (e) {
+            iaResultText = "Error al deshacer: " + e;
+        }
+    }
+
+    function cancelIa() {
+        iaOpsJson = "";
+        iaDiffText = "";
+        iaReqField.text = "";
+        iaResultText = "Cancelado. No se aplicó nada.";
+    }
+
+    function packPlanIa() {
+        var p = iaPackField.text.trim();
+        if (p === "") { iaPackText = "Indicá la ruta del .sofia-pack.zip."; return; }
+        if (typeof bridge === "undefined" || !bridge) {
+            iaPackText = "Importador no disponible en este host.";
+            return;
+        }
+        try {
+            var r = JSON.parse(bridge.sofiaPackPlan(p));
+            if (!r.ok) { iaPackText = "Plan rechazado: " + (r.error ? r.error : "?"); iaPackPlanShown = false; return; }
+            iaPackPlanShown = true;
+            iaPackPlannedPath = p;
+            var lines = ["Plan del pack (nada aplicado todavia):"];
+            for (var i = 0; i < (r.skills_plan || []).length; i++)
+                lines.push("· skill " + r.skills_plan[i].id + " -> " + r.skills_plan[i].action);
+            for (var j = 0; j < (r.mcp_plan || []).length; j++)
+                lines.push("· MCP " + r.mcp_plan[j].name + ": " + r.mcp_plan[j].permission + (r.mcp_plan[j].portable ? "" : " (" + r.mcp_plan[j].reason + ")"));
+            var pl = r.plugins_inactive || [];
+            for (var k2 = 0; k2 < pl.length; k2++)
+                lines.push("· plugin " + pl[k2].name + ": NO se activa (queda listado)");
+            lines.push("Si te convence, toca Importar pack.");
+            iaPackText = lines.join("\n");
+        } catch (e) {
+            iaPackText = "Error al leer el plan: " + e;
+        }
+    }
+
+    function packImportIa() {
+        var p = iaPackField.text.trim();
+        if (!iaPackPlanShown || iaPackPlannedPath !== p) { packPlanIa(); return; }
+        try {
+            var r = JSON.parse(bridge.sofiaPackImport(p));
+            if (r.applied)
+                iaPackText = "Pack importado ✓ Snapshot: " + r.snapshot + "\n" + (r.notes || []).join("\n");
+            else
+                iaPackText = "Importacion rechazada: " + (r.error ? r.error : JSON.stringify(r).slice(0, 400));
+            iaPackPlanShown = false;
+        } catch (e) {
+            iaPackText = "Error al importar: " + e;
+        }
+    }
+
+    // ---- Teach-by-example: deterministic, preview before saving ----
+    function teachStartIa() {
+        if (typeof bridge === "undefined" || !bridge) { iaTeachText = "Puente no disponible en este host."; return; }
+        try {
+            var r = JSON.parse(bridge.sofiaTeachStart());
+            iaTeachPending = false;
+            iaTeachText = r.ok ? ("Enseñanza empezada (base: " + r.files + " archivos en " + r.dirs + " carpetas). "
+                                   + "Ahora hacé la tarea (Dolphin/apps) y toca Terminar y crear habilidad.")
+                                 : ("No se pudo empezar: " + (r.error ? r.error : "?"));
+        } catch (e) { iaTeachText = "Error al empezar a enseñar: " + e; }
+    }
+
+    function teachStopIa() {
+        if (typeof bridge === "undefined" || !bridge) { iaTeachText = "Puente no disponible en este host."; return; }
+        try {
+            var r = JSON.parse(bridge.sofiaTeachStop(iaTeachNameField.text.trim()));
+            if (r.ok) {
+                iaTeachPending = true;
+                iaDiffText = r.skill_text || "";
+                iaTeachSkillField.text = r.skill_id;
+                iaTeachText = "Vista previa de «" + r.skill_id + "» (contexto original: " + r.context_rel
+                              + "). Nada guardado todavía: revisá el texto y toca Guardar habilidad para activarla.";
+            } else {
+                iaTeachText = "No se pudo crear la habilidad: " + (r.error ? r.error : "?");
+            }
+        } catch (e) { iaTeachText = "Error al terminar la enseñanza: " + e; }
+    }
+
+    function teachSaveIa() {
+        if (typeof bridge === "undefined" || !bridge) { iaTeachText = "Puente no disponible en este host."; return; }
+        try {
+            var r = JSON.parse(bridge.sofiaTeachSave());
+            if (r.ok) {
+                iaTeachPending = false;
+                iaTeachText = "Habilidad guardada ✓ " + r.skill_dir + " — ya podés imitarla en otra carpeta.";
+            } else {
+                iaTeachText = "No se pudo guardar: " + (r.error ? r.error : "?");
+            }
+        } catch (e) { iaTeachText = "Error al guardar la habilidad: " + e; }
+    }
+
+    function teachImitateIa() {
+        if (typeof bridge === "undefined" || !bridge) { iaResultText = "Puente no disponible en este host."; return; }
+        var skill = iaTeachSkillField.text.trim();
+        if (skill === "") { iaResultText = "Indicá qué habilidad imitar (ej.: ensenada-organiza-facturas)."; return; }
+        try {
+            var r = JSON.parse(bridge.sofiaTeachImitate(skill, iaCtxField.text.trim()));
+            if (r.ok) {
+                iaOpsJson = JSON.stringify({ops: r.ops});
+                iaDiffText = r.diff || "";
+                iaResultText = "Imitación de «" + skill + "» lista en el diff: revisá y toca Aplicar (o Deshacer después).";
+            } else {
+                iaResultText = "No se pudo imitar: " + (r.error ? r.error : JSON.stringify(r.errors || "?").slice(0, 400));
+            }
+        } catch (e) { iaResultText = "Error al imitar: " + e; }
+    }
+
+    function refreshTeachListIa() {
+        if (typeof bridge === "undefined" || !bridge) return;
+        try {
+            var r = JSON.parse(bridge.sofiaTeachList());
+            if (r.ok && r.skills && r.skills.length > 0 && iaTeachSkillField.text === "")
+                iaTeachSkillField.text = r.skills[0].skill_id;
+        } catch (e) { }
+    }
+
+    Connections {
+        target: (typeof bridge !== "undefined" ? bridge : null)
+        onSofiaAiProposalFinished: {
+            root.iaBusy = false;
+            try {
+                var r = JSON.parse(json);
+                if (r.ok) {
+                    root.iaOpsJson = JSON.stringify({ops: r.ops});
+                    root.iaDiffText = r.diffText || "";
+                    root.iaResultText = "Propuesta lista: revisa el diff y toca Aplicar (o Deshacer despues).";
+                } else {
+                    root.iaOpsJson = "";
+                    root.iaDiffText = "";
+                    var extra = "";
+                    if (r.raw)
+                        extra = "\nRespuesta del agente: " + String(r.raw).slice(0, 600);
+                    if (r.validationErrors)
+                        extra = "\nValidacion: " + JSON.stringify(r.validationErrors).slice(0, 400);
+                    root.iaResultText = (r.error ? r.error : "Sin propuesta valida.") + extra;
+                }
+            } catch (e) {
+                root.iaOpsJson = "";
+                root.iaResultText = "Respuesta IA no interpretable: " + e;
+            }
+        }
+    }
+
     function updateFileRouting() {
         var q = search.text;
         var show = filesOnly || (q.trim() !== "" &&
@@ -147,7 +383,7 @@ Window {
     }
 
     // Extractive local summary: first lines of a text file, labelled
-    // honestly. Real OpenCode summarisation lands in Task 12.
+    // honestly; generative summary lives in the SofIA panel.
     function openSummary(file) {
         summaryTitle = file.name;
         var lower = file.name.toLowerCase();
@@ -157,7 +393,7 @@ Window {
         for (var i = 0; i < exts.length; i++)
             if (lower.indexOf(exts[i], lower.length - exts[i].length) >= 0) ok = true;
         if (!ok) {
-            summaryBody = "Vista previa no disponible para este formato.\nEl resumen con IA llegar\u00e1 en la Task 12 (OpenCode).";
+            summaryBody = "Vista previa no disponible para este formato.\nResumen con IA en el panel SofIA.";
             summaryVisible = true;
             return;
         }
@@ -172,7 +408,7 @@ Window {
         if (fsize > maxBytes) {
             summaryBody = "Archivo demasiado grande para el resumen local ("
                         + (fsize / 1048576).toFixed(1) + " MiB > 1 MiB).\n"
-                        + "El resumen con IA llegar\u00e1 en la Task 12 (OpenCode).";
+                        + "Resumen con IA en el panel SofIA.";
             summaryVisible = true;
             return;
         }
@@ -261,7 +497,23 @@ Window {
         loadApps();
         loadOsRelease();
         bridge.refreshStates();
-        search.forceActiveFocus();
+        // Task 12: servicemenu / Notas preset (--ia-context/--ia-preset).
+        if (typeof bridge !== "undefined" && bridge) {
+            if (typeof bridge.iaContext === "string" && bridge.iaContext !== "") {
+                page = "ia";
+                iaCtxField.text = bridge.iaContext;
+                if (typeof bridge.iaPreset === "string" && bridge.iaPreset !== "")
+                    iaReqField.text = bridge.iaPreset;
+            } else if (typeof bridge.homeDir === "function") {
+                iaCtxField.text = bridge.homeDir();
+            }
+            if (typeof bridge.documentsDir === "function")
+                iaPackField.text = bridge.documentsDir() + "/sofia-ia-pack.zip";
+        }
+        refreshIaStatus();
+        refreshTeachListIa();
+        if (page === "ia") iaReqField.forceActiveFocus();
+        else search.forceActiveFocus();
     }
 
     Rectangle {
@@ -359,11 +611,11 @@ Window {
 
             // ---- Segmented page switch ----
             Rectangle {
-                Layout.preferredWidth: 532; Layout.preferredHeight: 44; radius: 16
+                Layout.preferredWidth: 704; Layout.preferredHeight: 44; radius: 16
                 color: "#151C2B"; border.color: root.cardBorder; border.width: 1
 
                 Rectangle {
-                    x: root.page === "apps" ? 4 : (root.page === "quick" ? 180 : 356)
+                    x: root.page === "apps" ? 4 : (root.page === "quick" ? 180 : (root.page === "ia" ? 356 : 532))
                     y: 4; width: 172; height: 36; radius: 12
                     gradient: Gradient {
                         GradientStop { position: 0.0; color: root.sofiaBlue }
@@ -397,6 +649,19 @@ Window {
                         MouseArea {
                             anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: { root.page = "quick"; bridge.refreshStates(); }
+                        }
+                    }
+                    Item {
+                        width: 176; height: 44
+                        Text {
+                            anchors.centerIn: parent; text: "SofIA"
+                            color: root.page === "ia" ? "white" : root.subText
+                            font.pixelSize: 15; font.bold: root.page === "ia"
+                            font.family: "Sans Serif"
+                        }
+                        MouseArea {
+                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: { root.page = "ia"; root.refreshIaStatus(); }
                         }
                     }
                     Item {
@@ -940,6 +1205,344 @@ Window {
                 }
             }
 
+            // ---- Page: SofIA (Task 12) ----
+            Item {
+                Layout.fillWidth: true; Layout.fillHeight: true
+                visible: root.page === "ia"
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 6
+
+                    Text {
+                        text: "SofIA"; color: root.inkText
+                        font.pixelSize: 20; font.bold: true; font.family: "Sans Serif"
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Tu asistente: propone, confirmas, deshaces. OpenCode residente propone cambios como operaciones (ops JSON); vos ves el diff, hay snapshot previo. Sin clave/red: mensaje honesto y queda lo local (busqueda y resumen local)."
+                        color: root.subText; font.pixelSize: 12; font.family: "Sans Serif"
+                        wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.iaStatusText; color: root.faintText
+                        font.pixelSize: 12; font.family: "Sans Serif"
+                        wrapMode: Text.Wrap
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 8
+                        Text {
+                            text: "Contexto:"; color: root.faintText
+                            font.pixelSize: 13; font.family: "Sans Serif"
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true; Layout.preferredHeight: 38; radius: 14
+                            color: "#283044"
+                            border.color: iaCtxField.activeFocus ? root.sofiaBlue : "#1F2A3D"
+                            border.width: iaCtxField.activeFocus ? 2 : 1
+                            TextField {
+                                id: iaCtxField
+                                anchors.fill: parent
+                                anchors.leftMargin: 12; anchors.rightMargin: 12
+                                verticalAlignment: Text.AlignVCenter
+                                background: Rectangle { color: "transparent" }
+                                color: root.inkText; font.pixelSize: 13; font.family: "Sans Serif"
+                                placeholderText: "Carpeta de trabajo (ej.: ~/Documentos)"
+                                placeholderTextColor: root.faintText
+                                selectByMouse: true
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 8
+                        Rectangle {
+                            Layout.fillWidth: true; Layout.preferredHeight: 44; radius: 16
+                            color: "#283044"
+                            border.color: iaReqField.activeFocus ? root.sofiaBlue : "#1F2A3D"
+                            border.width: iaReqField.activeFocus ? 2 : 1
+                            TextField {
+                                id: iaReqField
+                                anchors.fill: parent
+                                anchors.leftMargin: 12; anchors.rightMargin: 12
+                                verticalAlignment: Text.AlignVCenter
+                                background: Rectangle { color: "transparent" }
+                                color: root.inkText; font.pixelSize: 14; font.family: "Sans Serif"
+                                placeholderText: "Pedi un cambio… (ej.: pon la carpeta Descargas en verde)"
+                                placeholderTextColor: root.faintText
+                                selectByMouse: true
+                                onAccepted: root.proposeIa()
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredWidth: 132; Layout.preferredHeight: 44; radius: 16
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: root.sofiaBlue }
+                                GradientStop { position: 1.0; color: root.sofiaViolet }
+                            }
+                            border.color: root.cardBorder; border.width: 1
+                            Rectangle {
+                                anchors.fill: parent; radius: 16
+                                color: proposeMouse.containsMouse && !root.iaBusy ? "#26FFFFFF" : "transparent"
+                            }
+                            Text {
+                                anchors.centerIn: parent
+                                text: root.iaBusy ? "Pensando…" : "Proponer"
+                                color: "white"; font.pixelSize: 14; font.bold: true
+                                font.family: "Sans Serif"
+                            }
+                            MouseArea {
+                                id: proposeMouse
+                                anchors.fill: parent; hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.proposeIa()
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true; Layout.preferredHeight: 44; radius: 14
+                        color: "#151C2B"; border.color: root.cardBorder; border.width: 1
+                        clip: true
+                        Flickable {
+                            anchors.fill: parent; anchors.margins: 10
+                            contentHeight: iaDiffTextItem.height
+                            clip: true
+                            Text {
+                                id: iaDiffTextItem
+                                width: parent.width
+                                text: root.iaDiffText !== "" ? root.iaDiffText : "(sin propuesta todavia: la lista de operaciones del agente aparecera aqui para tu confirmacion)"
+                                color: root.iaDiffText !== "" ? "#D7DEEB" : root.faintText
+                                font.pixelSize: 12; font.family: "Monospace"
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.iaResultText
+                        color: root.subText; font.pixelSize: 12; font.family: "Sans Serif"
+                        wrapMode: Text.Wrap; maximumLineCount: 4; elide: Text.ElideRight
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 8
+                        Rectangle {
+                            Layout.preferredWidth: 130; Layout.preferredHeight: 38; radius: 14
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: root.sofiaBlue }
+                                GradientStop { position: 1.0; color: root.sofiaViolet }
+                            }
+                            border.color: root.cardBorder; border.width: 1
+                            Text {
+                                anchors.centerIn: parent; text: "Aplicar"; color: "white"
+                                font.pixelSize: 13; font.bold: true; font.family: "Sans Serif"
+                            }
+                            MouseArea {
+                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.applyIa()
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredWidth: 130; Layout.preferredHeight: 38; radius: 14
+                            color: "#283044"; border.color: root.cardBorder; border.width: 1
+                            Text {
+                                anchors.centerIn: parent; text: "Cancelar"; color: root.inkText
+                                font.pixelSize: 13; font.family: "Sans Serif"
+                            }
+                            MouseArea {
+                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.cancelIa()
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredWidth: 210; Layout.preferredHeight: 38; radius: 14
+                            color: "#1F2739"; border.color: root.cardBorder; border.width: 1
+                            Text {
+                                anchors.centerIn: parent; text: "Deshacer ultima accion"; color: root.inkText
+                                font.pixelSize: 13; font.family: "Sans Serif"
+                            }
+                            MouseArea {
+                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.undoIa()
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+
+                    Text {
+                        text: "Enseñarle una tarea a SofIA"; color: root.inkText
+                        font.pixelSize: 14; font.bold: true; font.family: "Sans Serif"
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 8
+                        Rectangle {
+                            Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 14
+                            color: "#283044"
+                            border.color: iaTeachNameField.activeFocus ? root.sofiaBlue : "#1F2A3D"
+                            border.width: iaTeachNameField.activeFocus ? 2 : 1
+                            TextField {
+                                id: iaTeachNameField
+                                anchors.fill: parent
+                                anchors.leftMargin: 12; anchors.rightMargin: 12
+                                verticalAlignment: Text.AlignVCenter
+                                background: Rectangle { color: "transparent" }
+                                color: root.inkText; font.pixelSize: 13; font.family: "Sans Serif"
+                                placeholderText: "Nombre de la habilidad (ej.: organiza facturas)"
+                                placeholderTextColor: root.faintText
+                                selectByMouse: true
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredWidth: 150; Layout.preferredHeight: 34; radius: 14
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: root.sofiaBlue }
+                                GradientStop { position: 1.0; color: root.sofiaViolet }
+                            }
+                            border.color: root.cardBorder; border.width: 1
+                            Text {
+                                anchors.centerIn: parent; text: "Empezar a enseñar"; color: "white"
+                                font.pixelSize: 12; font.bold: true; font.family: "Sans Serif"
+                            }
+                            MouseArea {
+                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.teachStartIa()
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredWidth: 180; Layout.preferredHeight: 34; radius: 14
+                            color: "#283044"; border.color: root.cardBorder; border.width: 1
+                            Text {
+                                anchors.centerIn: parent; text: "Terminar y crear"; color: root.inkText
+                                font.pixelSize: 12; font.family: "Sans Serif"
+                            }
+                            MouseArea {
+                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.teachStopIa()
+                            }
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 8
+                        Rectangle {
+                            Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 14
+                            color: "#283044"
+                            border.color: iaTeachSkillField.activeFocus ? root.sofiaBlue : "#1F2A3D"
+                            border.width: iaTeachSkillField.activeFocus ? 2 : 1
+                            TextField {
+                                id: iaTeachSkillField
+                                anchors.fill: parent
+                                anchors.leftMargin: 12; anchors.rightMargin: 12
+                                verticalAlignment: Text.AlignVCenter
+                                background: Rectangle { color: "transparent" }
+                                color: root.inkText; font.pixelSize: 13; font.family: "Sans Serif"
+                                placeholderText: "ensenada-organiza-facturas (imitá en la carpeta de Contexto, arriba)"
+                                placeholderTextColor: root.faintText
+                                selectByMouse: true
+                                onAccepted: root.teachImitateIa()
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredWidth: 140; Layout.preferredHeight: 34; radius: 14
+                            color: "#1F2739"; border.color: root.cardBorder; border.width: 1
+                            Text {
+                                anchors.centerIn: parent; text: "Guardar habilidad"; color: root.inkText
+                                font.pixelSize: 12; font.family: "Sans Serif"
+                            }
+                            MouseArea {
+                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.teachSaveIa()
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredWidth: 150; Layout.preferredHeight: 34; radius: 14
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: root.sofiaBlue }
+                                GradientStop { position: 1.0; color: root.sofiaViolet }
+                            }
+                            border.color: root.cardBorder; border.width: 1
+                            Text {
+                                anchors.centerIn: parent; text: "Imitar habilidad"; color: "white"
+                                font.pixelSize: 12; font.bold: true; font.family: "Sans Serif"
+                            }
+                            MouseArea {
+                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.teachImitateIa()
+                            }
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.iaTeachText
+                        color: root.faintText; font.pixelSize: 11; font.family: "Sans Serif"
+                        wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true; Layout.preferredHeight: 1
+                        color: root.cardBorder
+                    }
+
+                    Text {
+                        text: "Pack de IA de SofIA"; color: root.inkText
+                        font.pixelSize: 14; font.bold: true; font.family: "Sans Serif"
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 8
+                        Rectangle {
+                            Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredHeight: 38; radius: 14
+                            color: "#283044"
+                            border.color: iaPackField.activeFocus ? root.sofiaBlue : "#1F2A3D"
+                            border.width: iaPackField.activeFocus ? 2 : 1
+                            TextField {
+                                id: iaPackField
+                                anchors.fill: parent
+                                anchors.leftMargin: 12; anchors.rightMargin: 12
+                                verticalAlignment: Text.AlignVCenter
+                                background: Rectangle { color: "transparent" }
+                                color: root.inkText; font.pixelSize: 13; font.family: "Sans Serif"
+                                placeholderText: "~/Documentos/sofia-ia-pack.zip"
+                                placeholderTextColor: root.faintText
+                                selectByMouse: true
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredWidth: 118; Layout.preferredHeight: 38; radius: 14
+                            color: "#283044"; border.color: root.cardBorder; border.width: 1
+                            Text {
+                                anchors.centerIn: parent; text: "Ver plan pack"; color: root.inkText
+                                font.pixelSize: 13; font.family: "Sans Serif"
+                            }
+                            MouseArea {
+                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.packPlanIa()
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredWidth: 138; Layout.preferredHeight: 38; radius: 14
+                            color: "#1F2739"; border.color: root.cardBorder; border.width: 1
+                            Text {
+                                anchors.centerIn: parent; text: "Importar mi pack"; color: root.inkText
+                                font.pixelSize: 13; font.family: "Sans Serif"
+                            }
+                            MouseArea {
+                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.packImportIa()
+                            }
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.iaPackText
+                        color: root.faintText; font.pixelSize: 11; font.family: "Monospace"
+                        wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+                    }
+                }
+            }
+
             // ---- Page: about SofIA ----
             Item {
                 Layout.fillWidth: true; Layout.fillHeight: true
@@ -1075,7 +1678,7 @@ Window {
 
                         Text {
                             Layout.fillWidth: true
-                            text: "Resumen autom\u00e1tico local (primeras l\u00edneas; archivos de m\u00e1s de 1 MiB no se cargan). Sin IA generativa todav\u00eda: el resumen real con OpenCode llega en la Task 12."
+                            text: "Resumen autom\u00e1tico local (primeras l\u00edneas; archivos de m\u00e1s de 1 MiB no se cargan). Resumen y acciones con IA en el panel SofIA."
                             color: root.faintText; font.pixelSize: 11; font.family: "Sans Serif"
                             wrapMode: Text.Wrap
                         }
@@ -1116,7 +1719,7 @@ Window {
                         }
                         Text {
                             Layout.fillWidth: true
-                            text: "Por ahora es una agrupaci\u00f3n autom\u00e1tica local por reglas (determinista). La organizaci\u00f3n con IA real, con OpenCode, llega en la Task 12."
+                            text: "Por ahora es una agrupaci\u00f3n autom\u00e1tica local por reglas (determinista). La IA de SofIA organiza desde su panel: describ\u00eds el cambio y confirm\u00e1s antes de aplicar."
                             color: root.faintText; font.pixelSize: 13; font.family: "Sans Serif"
                             wrapMode: Text.Wrap
                         }

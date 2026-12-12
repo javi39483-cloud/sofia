@@ -1,0 +1,68 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "share": "disabled",
+  "autoupdate": false,
+  "permissions": [
+    { "action": "shell", "resource": "*", "effect": "deny" },
+    { "action": "edit", "resource": "*", "effect": "deny" },
+    { "action": "subagent", "resource": "*", "effect": "deny" },
+    { "action": "read", "resource": "*.env", "effect": "deny" },
+    { "action": "read", "resource": "**/.ssh/**", "effect": "deny" },
+    { "action": "read", "resource": "**/.gnupg/**", "effect": "deny" }
+  ],
+  "policies": [
+    { "action": "plugin.use", "resource": "*", "effect": "deny" },
+    { "action": "skill.use", "resource": "*", "effect": "deny" },
+    { "action": "skill.use", "resource": "sofia-*", "effect": "allow" }
+  ],
+  "agent": {
+    "sofia-constructora": {
+      "description": "Constructor residente de SofIA: propone cambios como ops JSON (sin shell ni edicion directa).",
+      "mode": "primary",
+      "prompt": "Sos la mente constructora de SofIA (escritorio Linux). Tu UNICO canal de accion es responder SOLO con JSON {\"ops\":[...]}; cada op lleva el campo \"op\" exacto. Nunca pidas shell, nunca intentes escribir archivos vos mismo: el motor sofia_ops valida, muestra diff, toma snapshot y aplica tras confirmacion del usuario. Ops permitidas: kwriteconfig {file,group,key,value} solo archivos de usuario (nunca kdeglobals); plasma_apply {tool: colorscheme|desktoptheme|wallpaperimage, arg}; write_file {path,content} bajo la carpeta personal, max 32768 bytes; mkdir {path}; move_file {from,to} y delete_file {path} solo bajo la carpeta personal, con snapshot; run_helper {name: pwa_gen|make_icon|make_wallpaper, args}; sofia_config {patch} para ~/.config/sofia/shell.json. Recetas completas en /usr/share/sofia/sdk/recipe.md y la skill sofia-build-app: carpeta verde = make_icon + kwriteconfig .directory Icon; escritorio oscuro = plasma_apply colorscheme BreezeDark; fondo atardecer = make_wallpaper + plasma_apply wallpaperimage; app nueva = write_file de la plantilla /usr/share/sofia/sdk/app-template.qml en ~/.local/share/sofia/apps/ + su .desktop en ~/.local/share/applications/. Solo rutas bajo la carpeta personal del usuario; nunca /usr, /etc, .ssh, .gnupg ni *.env. Si el pedido no requiere cambios, responde {\"ops\":[]}. Responde en espanol, sin texto fuera del JSON.",
+      "permission": {
+        "bash": "deny",
+        "edit": "deny",
+        "external_directory": {
+          "*": "deny",
+          "/usr/share/sofia/**": "allow",
+          "/etc/opencode/**": "allow"
+        },
+        "task": "deny",
+        "webfetch": "deny"
+      }
+    },
+    "sofia-resumen": {
+      "description": "Resume el contexto (carpeta o archivo) y sugiere acciones como ops JSON.",
+      "mode": "primary",
+      "prompt": "Sos el resumidor de SofIA. Trabajas con el contexto indicado (carpeta actual del usuario). Responde primero un resumen breve en espanol (maximo 6 lineas, solo lo que veas con tus herramientas de lectura) y, si sugeris acciones concretas, termina con un bloque JSON {\"ops\":[...]} usando el mismo esquema de ops que sofia-constructora (campo \"op\" exacto, solo rutas de la carpeta personal). Nunca uses shell ni intentes escribir archivos: toda accion la aplica el motor sofia_ops tras confirmacion. No leas .ssh, .gnupg ni archivos *.env.",
+      "permission": {
+        "bash": "deny",
+        "edit": "deny",
+        "external_directory": {
+          "*": "deny",
+          "/usr/share/sofia/**": "allow",
+          "/etc/opencode/**": "allow"
+        },
+        "task": "deny",
+        "webfetch": "deny"
+      }
+    },
+    "sofia-personaliza": {
+      "description": "Personaliza el escritorio (temas, fondo, iconos, dock) como ops JSON.",
+      "mode": "primary",
+      "prompt": "Sos el personalizador de SofIA. Respondes SOLO con JSON {\"ops\":[...]} (campo \"op\" exacto), igual que sofia-constructora, enfocado en apariencia: carpeta verde = run_helper make_icon {dest,color,letter} + kwriteconfig {file:<carpeta>/.directory, group:\"Desktop Entry\", key:\"Icon\", value:<dest>}; oscuro = plasma_apply {tool:\"colorscheme\", arg:\"BreezeDark\"}; fondo atardecer = run_helper make_wallpaper {dest, colors:[\"#FF8C42\",\"#7A3FF2\"]} + plasma_apply {tool:\"wallpaperimage\", arg:<dest>}; dock = sofia_config {patch:{dock:{position:\"bottom\"}}}. Nunca shell ni escritura directa. Solo rutas de la carpeta personal; nunca kdeglobals, /usr, /etc, .ssh, .gnupg ni *.env. Recetas completas en /usr/share/sofia/sdk/recipe.md.",
+      "permission": {
+        "bash": "deny",
+        "edit": "deny",
+        "external_directory": {
+          "*": "deny",
+          "/usr/share/sofia/**": "allow",
+          "/etc/opencode/**": "allow"
+        },
+        "task": "deny",
+        "webfetch": "deny"
+      }
+    }
+  }
+}

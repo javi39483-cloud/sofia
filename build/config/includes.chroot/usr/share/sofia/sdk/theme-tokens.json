@@ -1,0 +1,12 @@
+{
+  "sofiaBlue": "#388CF8",
+  "sofiaViolet": "#7A3FF2",
+  "card": "#1F2739",
+  "cardBorder": "#2B364E",
+  "inkText": "#FFFFFF",
+  "subText": "#B8C2D9",
+  "faintText": "#8FA0BE",
+  "panel": "#151C2B",
+  "windowRadius": 24,
+  "font": "Sans Serif"
+}

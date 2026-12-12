@@ -77,6 +77,25 @@ Window {
         Qt.quit();
     }
 
+    // Task 12: open the Shell IA panel with this note as context.
+    // Full text if <= 2000 chars; honest truncation note otherwise.
+    function openIa() {
+        root.saveNow();
+        var txt = area.text;
+        var preset = "";
+        if (txt.length <= 2000) {
+            preset = "Resume y mejora esta nota:\n" + txt;
+        } else {
+            preset = "Resume esta nota (recortada a los primeros 2000 caracteres):\n" + txt.substring(0, 2000);
+            root.statusText = "Nota larga: se envian los primeros 2000 caracteres a SofIA.";
+        }
+        if (bridgeOk() && typeof bridge.openIaPanel === "function" &&
+            typeof bridge.documentsDir === "function") {
+            bridge.openIaPanel(bridge.documentsDir(), preset);
+        }
+        root.closeAndSave();
+    }
+
     Rectangle {
         anchors.fill: parent
         radius: 24
@@ -167,6 +186,25 @@ Window {
                     text: root.statusText
                     color: root.faintText; font.pixelSize: 12; font.family: "Sans Serif"
                     maximumLineCount: 1; elide: Text.ElideMiddle
+                }
+                Rectangle {
+                    Layout.preferredWidth: 170; Layout.preferredHeight: 34; radius: 14
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: root.sofiaBlue }
+                        GradientStop { position: 1.0; color: root.sofiaViolet }
+                    }
+                    border.color: root.cardBorder; border.width: 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Preguntar a SofIA"; color: "white"
+                        font.pixelSize: 13; font.bold: true; font.family: "Sans Serif"
+                    }
+                    MouseArea {
+                        id: iaBtnMouse
+                        anchors.fill: parent; hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.openIa()
+                    }
                 }
                 Text {
                     text: "Esc cerrar y guardar"
