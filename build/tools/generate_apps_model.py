@@ -56,7 +56,7 @@ FILE_CODES = ("%f", "%F", "%u", "%U")
 SKIP_FILES = {"org.kde.dolphin.desktop", "org.kde.systemsettings.desktop",
               "org.kde.gwenview.desktop", "kdesystemsettings.desktop",
               "systemsettings.desktop", "sofia-wine-exe.desktop",
-              "sofia-wine-msi.desktop"}
+              "sofia-wine-msi.desktop", "sofia-apk.desktop"}
 
 
 def parse_desktop_entry(text):

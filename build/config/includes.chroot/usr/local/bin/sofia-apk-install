@@ -1,0 +1,190 @@
+#!/bin/sh
+# Genesis/SofIA: install an Android .apk into Waydroid.
+# Handler for application/vnd.android.package-archive
+# (sofia-apk.desktop, Exec=sofia-apk-install %u).
+#
+# Official-source installs only: Waydroid itself and the Android
+# images come from the official waydro.id project (system/vendor
+# images are the vanilla LineageOS-based ones from
+# ota.waydro.id — NO Google apps, NO Play Store, NO Play
+# Integrity spoofing). The .apk being installed is the user's own
+# file. First run downloads ~1 GB of official images and needs
+# network; progress is shown with kdialog (parsed from
+# waydroid's own "[Downloading] X MB/Y MB" log lines) and the
+# user can cancel.
+#
+# Failure is always honest: a dialog states the exact step that
+# failed (kernel binder, network/init, session start, or the
+# install itself). Nothing is reported as installed unless
+# `waydroid app install` returned 0 AND the package shows in
+# `waydroid app list`.
+set -u
+
+TITLE="Instalar app Android (Waydroid)"
+LOGDIR="${XDG_RUNTIME_DIR:-/tmp}"
+[ -d "$LOGDIR" ] || LOGDIR=/tmp
+LOG="$LOGDIR/sofia-apk-install.log"
+mkdir -p "$LOGDIR" 2>/dev/null || true
+echo "--- sofia-apk-install $(date -Is 2>/dev/null || date) args: $*" >> "$LOG"
+
+have_kdialog() { command -v kdialog >/dev/null 2>&1; }
+say_error() {
+  echo "E: $*" >> "$LOG"
+  if have_kdialog && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    kdialog --title "$TITLE" --error "$1" 2>/dev/null || true
+  else
+    echo "sofia-apk-install: $1" >&2
+  fi
+}
+say_info() {
+  if have_kdialog && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    kdialog --title "$TITLE" --msgbox "$1" 2>/dev/null || true
+  else
+    echo "sofia-apk-install: $1"
+  fi
+}
+
+# --- Resolve the APK path (accepts %u file:// URI or plain path) ----
+ARG="${1:-}"
+[ -n "$ARG" ] || { say_error "No se indicó ningún archivo .apk."; exit 1; }
+case "$ARG" in
+  file://*)
+    APK=$(python3 -c 'import sys,urllib.parse,pathlib; print(pathlib.Path(urllib.parse.unquote(urllib.parse.urlparse(sys.argv[1]).path)))' "$ARG" 2>/dev/null)
+    [ -n "${APK:-}" ] || APK=$(printf '%s' "$ARG" | sed 's|^file://||')
+    ;;
+  *) APK="$ARG" ;;
+esac
+[ -f "$APK" ] || { say_error "No existe el archivo:\n$APK"; exit 1; }
+case "$APK" in
+  *.apk|*.APK) : ;;
+  *) say_error "El archivo no es un paquete Android (.apk):\n$APK"; exit 1 ;;
+esac
+
+command -v waydroid >/dev/null 2>&1 || {
+  say_error "Waydroid no está instalado en esta imagen.\n(sofia-apk-install no pudo encontrar el comando waydroid.)"
+  exit 1
+}
+
+# --- Kernel binder prerequisite (honest pre-check) ------------------
+# Debian's binder_linux module (CONFIG_ANDROID_BINDER_IPC=m) with a
+# devices= parameter provides the legacy /dev nodes Waydroid probes
+# for; binderfs itself is not required by waydroid 1.6.3. If the
+# module file is absent from the running kernel, Waydroid cannot
+# work at all on this kernel — say so instead of failing obscurely.
+KVER=$(uname -r)
+if [ ! -e "/lib/modules/$KVER/kernel/drivers/android/binder_linux.ko" ] \
+   && ! grep -qw binder /proc/filesystems 2>/dev/null \
+   && [ ! -e /dev/binder ] && [ ! -e /dev/anbox-binder ]; then
+  say_error "Este kernel no trae el controlador binder de Android que Waydroid necesita.\nKernel en uso: $KVER\nSin binder, las apps Android no pueden ejecutarse en esta máquina."
+  exit 1
+fi
+
+# --- First run: initialize Waydroid (official images download) -----
+if ! waydroid status >/dev/null 2>&1 || [ ! -f /var/lib/waydroid/waydroid.cfg ]; then
+  :
+fi
+if [ ! -f /var/lib/waydroid/waydroid.cfg ]; then
+  echo "sofia-apk-install: waydroid not initialized, running init" >> "$LOG"
+  if have_kdialog && [ -n "${DISPLAY:-}" ]; then
+    kdialog --title "$TITLE" --yesno "La primera vez, Waydroid descarga las imágenes oficiales de Android (sin apps de Google), aprox. 1 GB. Necesitás conexión a internet.\n\n¿Descargarlas ahora?" 2>/dev/null || {
+      say_error "Inicialización cancelada. Sin las imágenes de Android, el .apk no se puede instalar todavía."
+      exit 1
+    }
+  fi
+
+  INITLOG="$LOGDIR/sofia-apk-init.log"
+  : > "$INITLOG"
+  # Root is required for init; prefer passwordless sudo (live
+  # session), then pkexec, then waydroid's own GTK client.
+  if [ "$(id -u)" = "0" ]; then
+    waydroid init >> "$INITLOG" 2>&1 &
+  elif sudo -n true 2>/dev/null; then
+    sudo -n waydroid init >> "$INITLOG" 2>&1 &
+  elif command -v pkexec >/dev/null 2>&1; then
+    pkexec waydroid init >> "$INITLOG" 2>&1 &
+  else
+    waydroid init --client >> "$INITLOG" 2>&1 &
+  fi
+  INITPID=$!
+
+  # Progress dialog fed from waydroid's own download lines
+  # ("[Downloading] X MB/Y MB"). Cancelling the dialog aborts
+  # the feeder (SIGPIPE) while init is still running.
+  if have_kdialog && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    {
+      while kill -0 "$INITPID" 2>/dev/null; do
+        PCT=$(tr '\r' '\n' < "$INITLOG" 2>/dev/null \
+          | sed -n 's/.*\[Downloading\] *\([0-9][0-9]*\) MB\/\([0-9][0-9]*\) MB.*/\1 \2/p' \
+          | tail -n 1)
+        case "$PCT" in
+          *" "*)
+            CUR=${PCT%% *}; TOT=${PCT##* }
+            if [ "$TOT" -gt 0 ] 2>/dev/null; then
+              V=$(( CUR * 100 / TOT ))
+              [ "$V" -gt 99 ] && V=99
+              echo "$V" || break
+            fi
+            ;;
+        esac
+        sleep 2
+      done
+      echo 100
+    } | kdialog --title "$TITLE" --progressbar "Descargando imágenes oficiales de Android (Waydroid)..." 100 2>/dev/null
+    if kill -0 "$INITPID" 2>/dev/null; then
+      echo "sofia-apk-install: user cancelled init progress dialog" >> "$LOG"
+      kill "$INITPID" 2>/dev/null || true
+      wait "$INITPID" 2>/dev/null
+      say_error "Descarga cancelada por el usuario.\nEl .apk todavía no se instaló."
+      exit 1
+    fi
+  fi
+  wait "$INITPID"; RC=$?
+  echo "sofia-apk-install: waydroid init rc=$RC" >> "$LOG"
+  if [ "$RC" != "0" ] || [ ! -f /var/lib/waydroid/waydroid.cfg ]; then
+    say_error "La descarga/inicialización de Waydroid falló (red o servidor oficial no responde).\nDetalle en:\n$INITLOG\nRevisá la conexión e intentá de nuevo con doble clic en el .apk."
+    exit 1
+  fi
+fi
+
+# --- Start session/container ----------------------------------------
+if ! /usr/local/bin/sofia-waydroid-start >> "$LOG" 2>&1; then
+  say_error "No se pudo iniciar Waydroid.\nRevisá el registro:\n$LOG\nDetalle de la sesión:\n$LOGDIR/sofia-waydroid.log"
+  exit 1
+fi
+
+# --- Install the APK --------------------------------------------------
+echo "sofia-apk-install: installing $APK" >> "$LOG"
+if have_kdialog && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  kdialog --title "$TITLE" --passivepopup "Instalando $(basename "$APK") en Waydroid..." 5 2>/dev/null || true
+fi
+INSTALLLOG="$LOGDIR/sofia-apk-install-run.log"
+BEFORE=$(waydroid app list 2>/dev/null | grep -c "^packageName:")
+echo "sofia-apk-install: app list packages before install: $BEFORE" >> "$LOG"
+if ! waydroid app install "$APK" > "$INSTALLLOG" 2>&1; then
+  say_error "Waydroid no pudo instalar el paquete:\n$(basename "$APK")\n\n$(tail -n 5 "$INSTALLLOG" 2>/dev/null)\nRegistro completo:\n$INSTALLLOG"
+  exit 1
+fi
+
+# Verify the package actually appears (never fake success):
+# the app-list entry count must have grown (package names rarely
+# match the .apk filename, so a name grep alone is not proof).
+AFTER=$(waydroid app list 2>/dev/null | grep -c "^packageName:")
+echo "sofia-apk-install: app list packages after install: $AFTER (before: $BEFORE)" >> "$LOG"
+waydroid app list >> "$LOG" 2>&1 || true
+if [ "$AFTER" -le "$BEFORE" ] 2>/dev/null; then
+  say_error "Waydroid terminó sin error, pero la app no aparece en la lista de apps instaladas.\nNo se dio por instalada.\nRegistro:\n$LOG"
+  exit 1
+fi
+
+# Launch the newly appeared package (the newest entry is the one
+# just installed in the common single-apk case); a launch failure
+# does not undo the install — the app stays in the Waydroid menu.
+NEWPKG=$(waydroid app list 2>/dev/null | grep "^packageName:" | tail -n 1 | sed 's/^packageName:[[:space:]]*//')
+if [ -n "$NEWPKG" ]; then
+  echo "sofia-apk-install: launching $NEWPKG" >> "$LOG"
+  waydroid app launch "$NEWPKG" >> "$LOG" 2>&1 || echo "sofia-apk-install: launch reported an error (app remains installed)" >> "$LOG"
+fi
+
+say_info "App instalada en Waydroid:\n$(basename "$APK")\n\nLa podés abrir desde el menú de aplicaciones (sección Waydroid)."
+echo "sofia-apk-install: done rc=0 apk=$APK" >> "$LOG"
+exit 0

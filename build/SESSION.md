@@ -5560,3 +5560,123 @@ Limites honestos:
   (solo el .exe de Notepad de Wine); msiexec via wine64 queda como
   camino estandar sin verificar en VM.
 Commit/push/tag SKIPPED (orquestador).
+
+## APK doble clic Waydroid (2026-12-12)
+
+**Spike (solo lectura, /tmp):**
+
+- Kernel de la ISO (6.1.0-58-amd64, config en squashfs):
+  `CONFIG_ANDROID_BINDER_IPC=m` (binder_linux.ko presente),
+  `CONFIG_ANDROID_BINDERFS is not set`, `CONFIG_ANDROID_BINDER_DEVICES="binder"`,
+  sin CONFIG_ASHMEM (removido upstream; `CONFIG_MEMFD_CREATE=y`),
+  `CONFIG_FUSE_FS=m`, `CONFIG_OVERLAY_FS=m`, `CONFIG_USER_NS=y`,
+  `CONFIG_NAMESPACES=y`, VETH/BRIDGE=m. Verdicto binderfs: waydroid
+  1.6.3 (`drivers.py:probeBinderDriver`) si no hay nodos hace
+  `modprobe binder_linux devices="anbox-binder,anbox-vndbinder,anbox-hwbinder"`
+  y usa los nodos char legacy; binderfs es solo el camino nuevo.
+  Sin ashmem setea `sys.use_memfd=true`. => kernel utilizable.
+- Paquete oficial: repo `repo.waydro.id` (suite bookworm), pin
+  waydroid 1.6.3 (230680 B, sha256
+  `38ef77ff032d4ddcb0708fbf5e3a61a79348b909e06d461b64b2497f3fd0e4a9`,
+  verificado descargando el .deb). Deps: en bookworm main
+  (lxc, python3, python3-gi, gir1.2-gtk-3.0, python3-dbus, dbus,
+  polkitd, pipewire-pulse, iptables, dnsmasq-base, nftables,
+  weston, ca-certificates — verificados contra los índices
+  Packages de bookworm main/contrib/non-free); NO están en
+  bookworm: python3-gbinder 1.3.1, libgbinder 1.1.45,
+  libglibutil 1.0.80 (solo en el repo oficial waydro) => se
+  descargan pineados con sha256 en el hook 0986 (fail-loud).
+  Sin repos contrib/non-free ni fuentes extra en la imagen final.
+- X11 (decisión (a), compositor anidado): evidencia —
+  `session_manager.py:66` sale con error si no hay socket Wayland;
+  docs oficiales: "Make sure you have Wayland Session enabled".
+  En X11 se levanta weston anidado con backend X11 (weston de
+  bookworm main trae `x11-backend.so` en libweston-10-0) en una
+  ventana, y waydroid usa ese socket (`wayland-sofia`).
+  Trampa verificada en VM: `--shell=desktop-shell` rompe la carga
+  del módulo en weston 10.0.1 ("Failed to load module:
+  .../weston/desktop-shell: No such file"); sin el flag el shell
+  por defecto (desktop-shell.so) carga y corre.
+- MIME: mismo patrón que wine2 (skel + xdg, append-only) +
+  `sofia-apk.desktop` fuera de la rejilla (SKIP_FILES en ambos
+  twins del generador).
+
+**Secuencia (gate):** wine2 terminó 12:45 (commit f12483b, ISO
+17f25151…); tvOS Shell build1 completó 13:32 ("Build completed
+successfully", ISO renombrada genesis-build1.iso =
+b78a2a1f…; backup genesis-pre-apk.iso verificado sha). Gate
+manual: anchored vacío ≥961 s + build completado + hash estable.
+Nota: el agente tvOS siguió con rondas tvos2 posteriores que
+repetidamente borraron genesis.iso (build-iso.sh rm al inicio);
+la verificación de arranque usó un snapshot ext4 de
+genesis-build2.iso (sha 54e05439…100% con los componentes APK,
+postcheck en-ISO OK) para no pelear con ese churn.
+
+**Implementación:** hook 0986-sofia-waydroid (4 .deb pineados
+repo.waydro.id con sha256 fail-loud + apt de deps main ya en
+genesis.list.chroot), helpers /usr/local/bin/sofia-apk-install
+(diálogos kdialog honestos; init oficial vanilla sin Google;
+verifica app-list antes/después; binder pre-check) y
+sofia-waydroid-start (weston anidado en X11 o Wayland directo),
+handler sofia-apk.desktop, mimeapps skel+xdg, guía §9b+§10.
+
+**Rebuilds:** build-apk.log rc=0 ISO 1517780992 B sha
+f261b9bb… (contenía dos bugs cazados en VM: chequeo
+/var/lib/waydroid/config inexistente — correcto waydroid.cfg —
+y --shell=desktop-shell; su genesis.iso fue borrada por el
+build-iso de una ronda tvos2 posterior). Rebuild final con
+helpers corregidos (build-apk.log rc=0): genesis.iso
+1523744768 B sha256
+3ccac6d1ef6016915d3e8783200b2dd50e4d82045c5c47fe3c6294f763df361e;
+postcheck en-ISO OK y helpers byte-idénticos a los verificados
+en guest (sofia-apk-install 59743a0b…, sofia-waydroid-start
+ba286452…). Backup previo: genesis-pre-apk.iso = b78a2a1f….
+
+**Boot-verify (QEMU -cpu host, virtio-gpu/std según ronda,
+slirp, PIDs propios):**
+
+- (a) binder: pristine sin /dev/binder* (módulo carga on-demand);
+  binder_linux.ko presente; en sesión: transacciones binder,
+  nodos host_hwbinder, death notifications (IPC funciona).
+  `waydroid status` pristine: "Waydroid is not initialized".
+- (b) APK de prueba: Fossify Notes 1.7.0
+  (org.fossify.notes_13.apk, f-droid.org, 9528948 B, sha256
+  5a56e0e3…ced, trae lib/x86_64) descargado DENTRO del guest,
+  sha verificado YES.
+- (c) método: doble clic XTest + Enter fallaron en VM (gestos
+  sintéticos; el Enter además usaba sendkey "return" inválido en
+  QEMU — corregido a "ret" en el harness); se usó Exec directo
+  del handler (sofia-apk-install) — método declarado. Init:
+  diálogo Sí -> descarga oficial sourceforge (system VANILLA
+  lineage-20.0-20260927 + vendor MAINLINE lineage-20.0-20261022,
+  ~24 MB/s slirp) rc=0. Sesión: RUNNING con weston anidado
+  (tras fix del flag: "sofia-waydroid-start: session RUNNING").
+  PERO: dentro del contenedor, zygote entra en crash-loop de
+  ~90 s en QEMU (system_server llega a levantar, binder IPC
+  activo: "binder_linux: undelivered death notification",
+  /dev/host_hwbinder en init del vendor) y Android nunca llega
+  a ready => `waydroid app list` vacío ("WayDroid session is
+  stopped" tras timeouts), app NO instalada, sin ventana de la
+  app (apk-launched.png muestra Dolphin/Shell, sin app). Un
+  intento extra con virtio-gpu/8GB murió por OOM del host WSL
+  concurrente con QEMU/build del agente tvOS (BrokenPipe a los
+  247 s; QEMU ajeno preservado). Causa raíz del crash-loop no
+  aislada (sospechosos: gralloc/HAL de GPU en VM, cgroups ro);
+  en hardware real el handler degrada con diálogo honesto si la
+  sesión no llega a ready, nunca finge éxito.
+- (d) escritorio/Shell OK (apk-shell.png, rejilla tvOS renderiza),
+  mimeapps wine2 intactos (quote en apk-results.txt), tvOS
+  markers en-ISO (ShelfRow/TopBar/FocusCard/AmbientGlow).
+
+**Límites honestos:** sin Google apps/Play Integrity (oficial
+vanilla); en USB live las imágenes/apps no persisten (viven en
+/var/lib/waydroid); apps ARM-only pueden no correr en x86_64;
+boot-verify QEMU: init oficial OK + weston anidado OK + sesión
+RUNNING + binder OK, pero zygote crash-loop en VM hasta el
+cierre (sin instalar/lanzar evidencia) => veredicto
+DONE_WITH_CONCERNS: se entrega paquete+handler+guía con
+degradación honesta; desbloqueo exacto = probar en hardware
+real (o QEMU sin churn concurrente, GPU virtio con virgl) y, si
+persiste, capturar `waydroid logcat` en los primeros 2 min de
+sesión para aislar la muerte de zygote. No commiteado (head sigue
+f12483b + cambios tvOS sin commitear del agente tvOS).

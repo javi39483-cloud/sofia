@@ -55,3 +55,8 @@ libreoffice-writer
 libreoffice-calc
 librsvg2-common
 python3-pil
+wmctrl
+libreoffice-impress
+weston
+pipewire
+pipewire-pulse

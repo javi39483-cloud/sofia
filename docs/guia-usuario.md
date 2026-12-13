@@ -13,8 +13,8 @@ Necesitás:
 
 - Un USB de **16 GB o más** (el script, sin él, funciona pero queda justo).
 - La ISO: `build\genesis.iso` en esta carpeta del proyecto
-  (hoy: 1.501.102.080 bytes, sha256
-  `17f251511f8a7736fe91c7eb6def889eceeb567d1bce239b1eee0f42b5ff7d42`).
+  (hoy: 1.523.744.768 bytes, sha256
+  `3ccac6d1ef6016915d3e8783200b2dd50e4d82045c5c47fe3c6294f763df361e`).
 - **Ventoy ya instalado en ese USB** (una vez). Este script **no** instala
   Ventoy ni formatea: descarga Ventoy desde ventoy.net, ejecutá
   `Ventoy2Disk.exe` sobre **ese** USB y seguí.
@@ -217,9 +217,47 @@ para un `.msi`).
   programas de 64 bits funcionan: si uno falla, el error es del programa
   con Wine, no de tu archivo.
 
+## 9b. Apps de Android: doble clic en un `.apk` = Waydroid
+
+Los paquetes de Android (`.apk`) se instalan con **doble clic** en
+Archivos (Dolphin): se instalan dentro de **Waydroid**, el contenedor
+oficial de Android sobre Linux, sin terminal. También podés elegirlos
+con clic derecho → **Abrir con** → “Android (Waydroid)”.
+
+- **La primera vez** baja las imágenes oficiales de Android
+  (aprox. 1 GB, con red): aparece un cartel de progreso (lo podés
+  cancelar con el botón del diálogo) y puede tardar varios minutos.
+  Es una sola vez por sesión/instalación: las imágenes bajan de los
+  servidores oficiales del proyecto Waydroid (`ota.waydro.id`).
+- **Sin Google:** las imágenes son las oficiales “vanilla” basadas en
+  LineageOS, **sin apps de Google, sin Play Store** y sin inicio de
+  sesión de Google. Las apps que exigen Play Integrity / servicios de
+  Google **no van a andar** (límite honesto, ver §10): no hay forma
+  legítima de engañar eso y Genesis no lo intenta.
+- **Instalá `.apk` solo de fuentes oficiales o confiables** (por
+  ejemplo, F-Droid): un `.apk` ejecuta código de Android completo
+  dentro del contenedor.
+- Al terminar, la app aparece en el menú de aplicaciones (sección
+  Waydroid) y se abre sola la primera vez. Si una app solo trae
+  código para ARM (muchas apps en PCs x86_64), puede no ejecutar:
+  buscá la versión con `x86_64` o sin código nativo.
+- **Ventana anidada en X11:** Genesis abre el escritorio en X11; ahí
+  las apps de Android aparecen dentro de una ventana extra
+  (“Waydroid”) que el propio sistema crea para conectarlas. En una
+  sesión Wayland van directo, sin ventana extra.
+- **Persistencia:** las imágenes y las apps de Android viven fuera de
+  tu carpeta personal (en `/var/lib/waydroid`). En el **USB live**
+  eso significa que **al apagar se pierden**: la próxima vez hay que
+  volver a bajar las imágenes (doble clic en el `.apk` lo hace solo).
+  En una instalación a disco sí quedan entre arranques.
+- Apagar Waydroid: menú de aplicaciones → Waydroid, o en terminal
+  `waydroid session stop`. Comando útil: `waydroid app list` muestra
+  lo instalado.
+
 ## 10. Límites honestos de v1
 
-- **Waydroid: fase 2.** No viene en v1; no hay Android ejecutándose dentro.
+- **Android (Waydroid):** sin apps de Google ni Play Integrity
+  (§9b); en el USB live las imágenes y apps no persisten al apagar.
   **Wine:** solo programas de Windows de 64 bits (§9); los de 32 bits no
   abren.
 - **Sin Play Integrity:** las apps Android que exigen Play Integrity no

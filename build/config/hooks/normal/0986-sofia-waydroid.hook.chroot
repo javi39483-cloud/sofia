@@ -1,0 +1,111 @@
+#!/bin/sh
+# Genesis/SofIA: APK double-click via Waydroid (2026-12-12).
+# Runs in the build chroot. Shell policy + helpers ship via
+# includes.chroot (/usr/local/bin/sofia-apk-install,
+# /usr/local/bin/sofia-waydroid-start, sofia-apk.desktop handler).
+#
+# Official-source installs only (design spec §4.1): the Waydroid
+# packages come from the official Waydroid apt repository
+# (repo.waydro.id, bookworm suite), downloaded HERE at build time
+# and SHA-256 verified against the pin below (taken from that
+# repo's signed bookworm Packages index on 2026-12-12; the .deb
+# for waydroid 1.6.3 was downloaded and matched in the spike).
+# On any mismatch/download failure the build FAILS LOUDLY.
+#
+# Why four pinned .debs and not apt-from-repo: python3-gbinder +
+# libgbinder + libglibutil are NOT in Debian bookworm
+# main/contrib/non-free (verified against the bookworm Packages
+# indices, amd64+all, 2026-12-12) — they only exist in the
+# official Waydroid repo. Everything else Waydroid needs
+# (lxc, python3-gi, gir1.2-gtk-3.0, python3-dbus, dbus, polkitd,
+# pipewire-pulse, iptables, dnsmasq-base, weston, ...) is in
+# bookworm main and is installed via genesis.list.chroot; this
+# hook does not enable contrib/non-free or any extra apt repo in
+# the shipped image (no sources.list.d entry is left behind).
+#
+# Pinned set (repo.waydro.id bookworm, amd64):
+#   waydroid        1.6.3     230680 B  38ef77ff032d4ddcb0708fbf5e3a61a79348b909e06d461b64b2497f3fd0e4a9
+#   libgbinder      1.1.45     56212 B  12440ac264c39bc4047f07d1834b90b867e34af1aef7e0398fc9da7267509c51
+#   libglibutil     1.0.80     28336 B  fc2be872c28d975dd02bd326a2bf4a67841886558a5e0092f2d138adab74922f
+#   python3-gbinder 1.3.1     126336 B  4f03b8f7005f66956f49c64b030d603c97a4b305d6c5b66e61f4fffee89efeb2
+# (python3-gbinder 1.3.1 requires python3 << 3.12 — bookworm ships
+# 3.11, OK.) Android system/vendor IMAGES are NOT baked in: the
+# user's first APK install downloads the official vanilla
+# (LineageOS-based, no Google apps) images from ota.waydro.id.
+set -eu
+
+BASE_URL="https://repo.waydro.id/dists/bookworm"
+DEBS="
+waydroid_1.6.3_all.deb 38ef77ff032d4ddcb0708fbf5e3a61a79348b909e06d461b64b2497f3fd0e4a9
+libgbinder_1.1.45_amd64.deb 12440ac264c39bc4047f07d1834b90b867e34af1aef7e0398fc9da7267509c51
+libglibutil_1.0.80_amd64.deb fc2be872c28d975dd02bd326a2bf4a67841886558a5e0092f2d138adab74922f
+python3-gbinder_1.3.1_amd64.deb 4f03b8f7005f66956f49c64b030d603c97a4b305d6c5b66e61f4fffee89efeb2
+"
+
+for f in /usr/local/bin/sofia-apk-install /usr/local/bin/sofia-waydroid-start \
+         /usr/share/applications/sofia-apk.desktop; do
+  if [ ! -f "$f" ]; then
+    echo "E: sofia-waydroid: required shipped file missing: $f" >&2
+    exit 1
+  fi
+  chmod 755 "$f" 2>/dev/null || true
+done
+chmod 644 /usr/share/applications/sofia-apk.desktop
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+download() {
+  url="$1"; out="$2"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --retry 3 -o "$out" "$url"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -O "$out" "$url"
+  else
+    python3 - "$url" "$out" <<'PYEOF'
+import sys, urllib.request
+req = urllib.request.Request(sys.argv[1], headers={"User-Agent": "sofia-build"})
+with urllib.request.urlopen(req, timeout=120) as r, open(sys.argv[2], "wb") as f:
+    while True:
+        chunk = r.read(1 << 20)
+        if not chunk:
+            break
+        f.write(chunk)
+PYEOF
+  fi
+}
+
+echo "$DEBS" | while read -r file sha; do
+  [ -n "$file" ] || continue
+  echo "sofia-waydroid: downloading pinned ${file}"
+  download "${BASE_URL}/${file}" "${WORK}/${file}"
+  echo "${sha}  ${WORK}/${file}" | sha256sum -c - >/dev/null || {
+    echo "E: sofia-waydroid: SHA256 MISMATCH for ${file} (expected ${sha})" >&2
+    exit 1
+  }
+done
+
+# Install in dependency order. Main-repo deps were already
+# installed by live-build from genesis.list.chroot; apt-get here
+# only resolves the pinned .debs against the chroot archive.
+cd "$WORK"
+# live-build may have cleaned the apt lists before hooks run;
+# refresh them (build-time network is already required above).
+apt-get update
+apt-get install -y --no-install-recommends \
+  ./libglibutil_1.0.80_amd64.deb \
+  ./libgbinder_1.1.45_amd64.deb \
+  ./python3-gbinder_1.3.1_amd64.deb \
+  ./waydroid_1.6.3_all.deb
+
+VER=$(dpkg-query -W -f='${Version}' waydroid 2>/dev/null || true)
+if [ "$VER" != "1.6.3" ]; then
+  echo "E: sofia-waydroid: waydroid version mismatch: '$VER' (expected 1.6.3)" >&2
+  exit 1
+fi
+command -v waydroid >/dev/null 2>&1 || { echo "E: sofia-waydroid: waydroid binary missing after install" >&2; exit 1; }
+command -v weston >/dev/null 2>&1 || { echo "E: sofia-waydroid: weston missing (nested Wayland fallback for X11 sessions)" >&2; exit 1; }
+python3 -c "import gbinder" 2>/dev/null || { echo "E: sofia-waydroid: python3-gbinder import failed" >&2; exit 1; }
+
+echo "sofia-waydroid: waydroid ${VER} installed from official repo.waydro.id debs (sha256 verified); helpers present"
+exit 0

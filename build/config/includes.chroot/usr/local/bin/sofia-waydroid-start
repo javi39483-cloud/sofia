@@ -1,0 +1,126 @@
+#!/bin/sh
+# Genesis/SofIA: start the Waydroid session (and container) for the
+# current graphical session. Used by sofia-apk-install before
+# `waydroid app install`, and usable standalone from a terminal.
+#
+# Wayland requirement (official docs + waydroid 1.6.3 source,
+# session_manager.py): `waydroid session start` exits unless a
+# Wayland socket exists. Cases:
+#  - Already in a Wayland session (WAYLAND_DISPLAY socket present):
+#    use it directly.
+#  - X11 session (Genesis default): start a NESTED weston
+#    compositor on the X11 backend (bookworm main package weston,
+#    x11-backend.so in libweston-10-0) opening a window on the
+#    desktop, and point Waydroid at its socket (wayland-sofia).
+#    The nested weston process is kept alive in the background;
+#    its pid is recorded in $XDG_RUNTIME_DIR/sofia-weston.pid.
+#  - Neither DISPLAY nor WAYLAND_DISPLAY: honest error, exit 1.
+#
+# Exit status: 0 once `waydroid status` reports Session RUNNING,
+# 1 with the exact waydroid error in the log file otherwise.
+# Log: ${XDG_RUNTIME_DIR:-/tmp}/sofia-waydroid.log (session) and
+# .../sofia-weston.log (nested compositor).
+set -u
+
+LOGDIR="${XDG_RUNTIME_DIR:-/tmp}"
+[ -d "$LOGDIR" ] || LOGDIR=/tmp
+SESS_LOG="$LOGDIR/sofia-waydroid.log"
+WESTON_LOG="$LOGDIR/sofia-weston.log"
+WESTON_PIDFILE="$LOGDIR/sofia-weston.pid"
+mkdir -p "$LOGDIR" 2>/dev/null || true
+
+err() {
+  echo "sofia-waydroid-start: $*" >&2
+  echo "sofia-waydroid-start: $*" >> "$SESS_LOG" 2>/dev/null || true
+}
+
+[ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ] || {
+  err "XDG_RUNTIME_DIR is not set; do not run this with sudo."
+  exit 1
+}
+
+command -v waydroid >/dev/null 2>&1 || { err "waydroid is not installed."; exit 1; }
+
+# Already running?
+if waydroid status 2>/dev/null | grep -q "Session:[[:space:]]*RUNNING"; then
+  echo "sofia-waydroid-start: session already RUNNING"
+  exit 0
+fi
+
+# --- Resolve a Wayland display socket -------------------------------
+SOCK=""
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  case "$WAYLAND_DISPLAY" in
+    /*) CAND="$WAYLAND_DISPLAY" ;;
+    *)  CAND="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ;;
+  esac
+  [ -S "$CAND" ] && SOCK="$WAYLAND_DISPLAY"
+fi
+
+if [ -z "$SOCK" ]; then
+  # Reuse our nested weston if it is still alive.
+  if [ -f "$WESTON_PIDFILE" ]; then
+    WP=$(cat "$WESTON_PIDFILE" 2>/dev/null || echo "")
+    if [ -n "$WP" ] && kill -0 "$WP" 2>/dev/null && [ -S "$XDG_RUNTIME_DIR/wayland-sofia" ]; then
+      SOCK="wayland-sofia"
+    fi
+  fi
+fi
+
+if [ -z "$SOCK" ]; then
+  if [ -z "${DISPLAY:-}" ]; then
+    err "no Wayland session and no X11 DISPLAY: cannot start Waydroid here."
+    err "On Genesis: use the X11 session (default) so the nested window can be created, or a working Wayland session."
+    exit 1
+  fi
+  command -v weston >/dev/null 2>&1 || {
+    err "weston (nested compositor) not found; Waydroid needs a Wayland compositor."
+    exit 1
+  }
+  err "starting nested weston on X11 (socket wayland-sofia)..."
+  # NOTE: do NOT pass --shell=desktop-shell: on bookworm's weston
+  # 10.0.1 that makes it look for a module literally named
+  # ".../weston/desktop-shell" (no .so suffix) and it dies at
+  # startup (verified in QEMU 2026-12-12). The default shell IS
+  # desktop-shell (desktop-shell.so) and loads fine.
+  # --width/--height size the window (user can resize it).
+  nohup weston --backend=x11-backend.so --socket=wayland-sofia \
+    --width=1280 --height=800 \
+    >> "$WESTON_LOG" 2>&1 &
+  echo $! > "$WESTON_PIDFILE"
+  i=0
+  while [ $i -lt 50 ]; do
+    [ -S "$XDG_RUNTIME_DIR/wayland-sofia" ] && break
+    kill -0 "$(cat "$WESTON_PIDFILE")" 2>/dev/null || {
+      err "nested weston died at startup; see $WESTON_LOG"
+      exit 1
+    }
+    sleep 0.2; i=$((i+1))
+  done
+  [ -S "$XDG_RUNTIME_DIR/wayland-sofia" ] || {
+    err "nested weston socket never appeared; see $WESTON_LOG"
+    exit 1
+  }
+  SOCK="wayland-sofia"
+fi
+
+# --- Start the session (detached; it serves its D-Bus name) --------- 
+err "starting waydroid session (WAYLAND_DISPLAY=$SOCK)..."
+WAYLAND_DISPLAY="$SOCK" setsid nohup waydroid session start >> "$SESS_LOG" 2>&1 < /dev/null &
+# Wait for the container to report RUNNING (first boot can take a
+# couple of minutes; the caller handles long downloads separately).
+i=0
+while [ $i -lt 90 ]; do
+  if waydroid status 2>/dev/null | grep -q "Session:[[:space:]]*RUNNING"; then
+    echo "sofia-waydroid-start: session RUNNING"
+    waydroid status 2>/dev/null || true
+    exit 0
+  fi
+  sleep 2; i=$((i+1))
+done
+
+err "waydroid session did not reach RUNNING within 180s."
+err "last status:"
+waydroid status 2>&1 >> "$SESS_LOG" || true
+tail -n 20 "$SESS_LOG" >&2 2>/dev/null || true
+exit 1
