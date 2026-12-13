@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SofIA Modo TV al iniciar
+Comment=Abre la Shell SofIA en Modo TV (pantalla completa) al iniciar sesion
+Exec=/usr/local/bin/sofia-tv-home
+X-GNOME-Autostart-enabled=true
+Hidden=false
+Terminal=false
+Categories=System;

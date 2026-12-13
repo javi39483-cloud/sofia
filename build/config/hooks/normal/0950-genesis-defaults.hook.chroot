@@ -49,9 +49,18 @@ cp -f /etc/skel/.config/plasmashellrc /home/user/.config/plasmashellrc
 # desktop minutes after boot (catalog download) breaks the first impression.
 mkdir -p /etc/skel/.config/autostart /home/user/.config/autostart
 cp -f /etc/skel/.config/autostart/org.gnome.Software.desktop /home/user/.config/autostart/org.gnome.Software.desktop
+# SofIA TV-home autostart + pref default (tvOS shell integration):
+# skel copies for future accounts; pre-populated home gets its own.
+mkdir -p /etc/skel/.config/sofia /home/user/.config/sofia
+if [ -f /etc/skel/.config/autostart/sofia-tv-home.desktop ]; then
+  cp -f /etc/skel/.config/autostart/sofia-tv-home.desktop /home/user/.config/autostart/sofia-tv-home.desktop
+fi
+if [ -f /etc/skel/.config/sofia/shell.json ]; then
+  cp -f /etc/skel/.config/sofia/shell.json /home/user/.config/sofia/shell.json
+fi
 # Normalize modes (drvfs copies may carry 777): configs 644 everywhere.
-chmod 644 /etc/skel/.config/mimeapps.list /etc/skel/.config/user-dirs.dirs /etc/skel/.config/kioslaverc /etc/skel/.config/kdeglobals /etc/skel/.config/kwinrc /etc/skel/.config/kglobalshortcutsrc /etc/skel/.config/plasma-org.kde.plasma.desktop-appletsrc /etc/skel/.config/plasmashellrc /etc/skel/.config/autostart/org.gnome.Software.desktop
-chmod 644 /home/user/.config/mimeapps.list /home/user/.config/user-dirs.dirs /home/user/.config/kioslaverc /home/user/.config/kdeglobals /home/user/.config/kwinrc /home/user/.config/kglobalshortcutsrc /home/user/.config/plasma-org.kde.plasma.desktop-appletsrc /home/user/.config/plasmashellrc /home/user/.config/autostart/org.gnome.Software.desktop
+chmod 644 /etc/skel/.config/mimeapps.list /etc/skel/.config/user-dirs.dirs /etc/skel/.config/kioslaverc /etc/skel/.config/kdeglobals /etc/skel/.config/kwinrc /etc/skel/.config/kglobalshortcutsrc /etc/skel/.config/plasma-org.kde.plasma.desktop-appletsrc /etc/skel/.config/plasmashellrc /etc/skel/.config/autostart/org.gnome.Software.desktop /etc/skel/.config/autostart/sofia-tv-home.desktop /etc/skel/.config/sofia/shell.json 2>/dev/null || true
+chmod 644 /home/user/.config/mimeapps.list /home/user/.config/user-dirs.dirs /home/user/.config/kioslaverc /home/user/.config/kdeglobals /home/user/.config/kwinrc /home/user/.config/kglobalshortcutsrc /home/user/.config/plasma-org.kde.plasma.desktop-appletsrc /home/user/.config/plasmashellrc /home/user/.config/autostart/org.gnome.Software.desktop /home/user/.config/autostart/sofia-tv-home.desktop /home/user/.config/sofia/shell.json 2>/dev/null || true
 chmod 644 /etc/xdg/mimeapps.list
 # Rename Name=/Name[es]= ONLY in [Desktop Entry] (first occurrence each);
 # used on desktop copies only, source apps stay untouched.

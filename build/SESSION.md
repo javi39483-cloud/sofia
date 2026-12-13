@@ -5680,3 +5680,188 @@ real (o QEMU sin churn concurrente, GPU virtio con virgl) y, si
 persiste, capturar `waydroid logcat` en los primeros 2 min de
 sesión para aislar la muerte de zygote. No commiteado (head sigue
 f12483b + cambios tvOS sin commitear del agente tvOS).
+
+
+## Shell tvOS (2026-12-12)
+
+Integracion del prototipo disenador (design/sofia-shell-tvos/DESIGN.md) en el
+QML real del Shell. Secuenciacion respetada: wine2 (build+boots) y APK
+(builds+boots) corrieron antes en cada ventana; backups verificados por sha.
+Commit/push/tag SKIPPED (orquestador commitea tras verificar).
+
+Mapa de integracion ejecutado (build/config/includes.chroot/usr/share/sofia/shell/):
+- TopBar.qml (nuevo): tile-S + SofIA + subtitulo, search pill (misma logica
+  de filtro), reloj/fecha vivos, boton Modo TV, cerrar.
+- ShelfRow.qml (nuevo): "Sugeridas" con Calculadora, Notas, Reloj, Archivos,
+  Ajustes, Fotos resueltas por appId desde el modelo apps.json; parallax
+  contentX acotado +-12px; chevron de scroll a la derecha.
+- FocusCard.qml (nuevo): grid (tile 164px, celdas 180x176; TV 192/208) y
+  shelf wide; foco = escala (Basic 1.02, resto 1.06) + anillo 2px #6AA6FF +
+  label bold; dip de prensa 0.97 existente; hover espeja el foco.
+- AmbientGlow.qml (nuevo): UNA sola quad radial (Canvas, sin layer/shader)
+  tras el contenido, tintada por la app enfocada. Basic: ausente. Balanced:
+  estatica 0.18. High: viaje 300ms. Sombra falsa solo en la tarjeta focada
+  (a lo sumo UNA capa sombra/glow a la vez).
+- Camino de teclado: search (TopBar) -> shelf -> grid con foco visible
+  siempre (borde search o escala+anillo), Enter abre, "/" enfoca buscar,
+  Esc secuenciado (overlays -> limpiar busqueda -> salir Modo TV -> volver
+  a Aplicaciones -> salir). F11 = Modo TV, Alt+1..6 = paginas.
+- Pagina IA envuelta en Flickable (scrollable; teach/pack alcanzables).
+  Todas las funciones previas preservadas (busqueda de archivos, Panel
+  rapido, IA propose/apply/undo/teach/pack, Acerca de, sofia-launch).
+
+Tier (fuente creada en main.cpp, no existia perfTier previo):
+bridge.perfTier desde env SOFIA_PERF_TIER (basic|balanced|high, alias ES)
+o auto por RAM (/proc/meminfo): basic <3GiB, balanced <8GiB, high >=8GiB.
+Spec SS2.1: Basica min 2GB, Equilibrada 4-8GB, Alta 8GB+ (el umbral 3GiB
+completa el hueco 2-4GB de la tabla). Log: sofia-shell: perfTier "...".
+Verificado en host (basic/balanced/high/bogus/auto) y en VM (balanced en
+4GB, basic por env con linea serial citada).
+
+Contraste shelf (medido, WCAG): texto sobre stop efectivo con scrim =
+name min 15.77:1, descripcion min 17.36:1 (las 6 tarjetas >=4.5:1 de sobra;
+el stop puro rosa era 2.84:1 y quedo oscurecido + scrim inferior 0.90).
+
+Lint: qmllint silencioso y qmlcachegen exit 0 en los 5 QML (build1, 2 y 7/8).
+Naming: grep de la literal redundante en shell = 0 en todos los builds.
+
+Veredictos build1 (ISO b78a2a1f..., boot QEMU -cpu host):
+- Desktop+Shell: PASS (topbar, shelf, Modo TV visibles).
+- Shelf: PASS escala+anillo; glow debil en Balanced (auto en VM 4GB).
+- Teclado: Down search->shelf PASS (Foco: Calculadora); Enter abre la app
+  focada (Calculadora/Ajustes segun foco); "/" + tipeo EN ESA corrida quedo
+  contaminado por puntero estacionario (reprobado limpio en boots siguientes:
+  tipeo directo filtra y abre Notas; slash con shift-7 en boot11 filtro Reloj).
+- Modo TV (F11): PASS fullscreen real, tiles mas grandes, vuelta a ventana.
+- Basic (env): PASS plano, sin glow/sombra, anillo visible, serial citado.
+- IA: PASS linea de estado honesta (OpenCode residente, sin clave honesto),
+  secciones teach/pack visibles y alcanzables por scroll.
+- Desktop final sin popups: PASS en las capturas desktop/final.
+
+Deudas tvOS: costo del glow Canvas en llvmpipe no medido en hardware real;
+tier Alto visual solo forzado por env en host (VM 4GB = Balanced auto);
+hover/teclado comparten estado pero la ventana serial de QEMU no siempre
+toma foco de KWin (limite del harness, no del producto).
+
+### Pestana Escritorio tipo Windows (builds 2+)
+
+Superficie completa dentro de la Shell (no reemplaza al escritorio Plasma):
+- Centro: fondo wallpaper del sistema + scrim; grilla de iconos Windows-like:
+  Este equipo, Papelera, Documentos, Descargas, Imagenes, Musica, Videos +
+  contenido dinamico de ~/Escritorio + recientes de Documentos/Descargas.
+  Un clic selecciona, doble clic/Enter abre (Dolphin en ruta / openLocalFile
+  / sofia-launch). Toggle de tamano Grande/Mediano/Pequeno.
+- Menu contextual superficie (clic derecho en vacio): Nuevo ▸ Carpeta,
+  Documento de texto, Nota (abre Notas), Acceso web (ops run_helper
+  pwa_gen), Writer/Calc/Impress (abren documento nuevo, creacion por
+  apertura, honesto), Crear app con IA (salta a SofIA con preset listo);
+  Ordenar por nombre/mas reciente; Actualizar; Cambiar fondo (ops
+  plasma_apply wallpaperimage); Vaciar papelera (gio trash --empty con
+  confirmacion; gio presente en imagen).
+- Menu contextual icono: Abrir, Abrir con ▸ (Dolphin/Kate/Wine solo .exe),
+  Renombrar (confinado, colision -2), Enviar a la papelera (gio trash,
+  NUNCA rm), Propiedades (ruta/tamano/fecha/tipo via statPath).
+- Widgets honestos arriba: reloj/fecha vivos, barra de disco /home
+  (homeStorage QStorageInfo), "Sin reproduccion" (sin lector MPRIS: no se
+  finge; sin clima/ noticias falsas).
+- Barra inferior siempre visible: +Carpeta +Documento +Nota +Acceso web,
+  con helpers seguros (sanitize + colision -2, bajo $HOME).
+- Tira de tareas Ejecucion al pie (chips vivo, minimizadas atenuadas).
+- Teclado: flechas (grilla -> barra crear), Enter abre/activa, Shift+F10 o
+  Menu abre menu contextual, Delete envia a papelera CON confirmacion
+  (desviacion declarada vs Windows, que borra directo).
+Bridge argv-only allowlist: deskDirs, listDir, listRecentDocs (cap 12),
+statPath, createTextDoc, createFolder, renamePath, trashPath,
+emptyTrash, listWallpapers, homeStorage, openInDolphin, openWithPath,
+launchOffice. Todo confinado bajo $HOME, nombres saneados a un componente.
+Estado probado en VM (aislas builds 2 a 8):
+- Crear carpeta GUI: PROBADO (teclado deskbar build attempt3-boot con
+  'Nueva carpeta' en disco; menu Nuevo en boot10 con iso en Escritorio).
+- Crear documento GUI: PROBADO boot11 ('tvOS-nota.txt' 34B con contenido
+  inicial en ~/Escritorio; el guion salio apostrofe por layout ES, detalle
+  de harness, no del producto).
+- Menu Nuevo (superficie) y menu de icono (Shift+F10): VISIBLES en captura.
+- Renombrar / Enviar a papelera GUI: dialogs abren (capturas); la
+  confirmacion por coordenadas del harness no aterrizo en boots 10-12
+  (mecanismos bridge identicos a los probados en crear; queda como deuda
+  de verificacion, no de implementacion).
+- Tamano de iconos: intento por clic no aterrizo en harness (sin captura
+  de densidad cambiada); el toggle existe y esta cableado a cell sizes.
+Gaps v1 declarados (nunca fingidos): arrastrar/reordenar iconos con el
+mouse; portapapeles de archivos (cortar/copiar/pegar); pegar accesos
+web desde portapapeles. MPRIS/medios y clima: sin datos, no mostrados.
+
+### Ejecucion (tareas vivas)
+
+Pagina/seccion "Ejecucion" + tira de tareas en Escritorio que comparten
+estado (refresh ~1s). Mecanismo: wmctrl -l -p + xprop _NET_WM_STATE
+(HIDDEN = minimizada) via bridge argv, ids validados ^0x[0-9a-f]+$,
+ventana propia filtrada por pid, internas de plasmashell filtradas.
+Paquete wmctrl declarado en genesis.list.chroot (ya transitivo en imagen;
+se declara directo). Acciones: Restaurar (wmctrl -i -a + quita hidden),
+Minimizar (add,hidden), Cerrar (wmctrl -i -c). Minimizar NO mata: la
+ventana sigue listada marcada Minimizada (contraste Android declarado en
+UI). Solo Cerrar termina el programa.
+Pruebas: cerrar Calculadora desde Ejecucion con tecla c (serial
+wmctrl -l sin Calculadora) PROBADO en builds attempt5/6/7(boot);
+minimizar/restaurar con botones del mouse quedo debiendo precision de
+coordenadas del harness (los botones existen y el bridge es el mismo
+argv ya probado por teclado).
+Prototipo: paginas Escritorio y Ejecucion con mocks funcionales en pagina
+(crear tiles demo, menu Nuevo, minimizar/restaurar/cerrar demo), capturas
+prototype-escritorio.png y prototype-ejecucion.png regeneradas. Nivel:
+mock visual/de estado, sin disco ni procesos reales.
+
+### Modo TV como hogar
+
+Pedido del usuario: la interfaz tipo TV es el hogar al iniciar, no una
+ventana sobre el escritorio clasico.
+- Pref persistente ~/.config/sofia/shell.json {"tvHome": bool}, default
+  true para usuarios nuevos (skel) y default true si falta/corrupto.
+- sofia-shell --tv-home: si pref=false sale de inmediato (log citado:
+  "sofia-shell: --tv-home but pref tvHome=false, exiting", rc=0 probado
+  en VM boot9); si true abre y entra a Modo TV fullscreen a los 350ms.
+- Autostart doble via (attempt8): /etc/xdg/autostart/sofia-tv-home.desktop
+  (primario, sistemico) + copia skel→home en hook 0950 para usuarios
+  futuros/prepoblados. Wrapper /usr/local/bin/sofia-tv-home duerme 4s
+  para dejar asentar la sesion Plasma antes de cubrir el escritorio.
+  Causa del fallo attempt7: el hook 0950 prepobla /home/user con allowlist
+  y no copiaba la entrada nueva (los archivos SI estaban en la ISO).
+- Plasma queda DEBAJO como respaldo (apps, notificaciones, escritorio
+  clasico intacto): Esc sale de fullscreen a la ventana; F11 alterna;
+  cerrar la Shell revela el escritorio de siempre. No se reemplaza
+  plasmashell (deuda declarada si se quisiera quitarlo).
+- Toggle en Panel rapido: "Modo TV al iniciar: Si/No" escribe la pref con
+  bridge.setTvHomePref y aplica ya (entra/sale de fullscreen).
+- Pruebas: autostart fullscreen al boot (capturas tvos-home/home2 +
+  pgrep --tv-home en serial) PROBADO attempts 7-8; binario pref=false
+  sale al instante PROBADO boot9; pref-off + reboot en live NO prueba el
+  apagado porque el overlay live-tmpfs se recrea en cada boot (la pref
+  vuelve al default true del skel): en sistema instalado la home persiste
+  y el toggle manda. Asi funciona el regreso permanente: toggle en No
+  (o editar shell.json) y la Shell ya no se autostarta en fullscreen.
+- Prototipo: boton "TV al iniciar" en la cabecera (conmutador demo).
+
+### Intentos de build (transparencia)
+
+build1: b78a2a1f...480 (genesis-build1.iso; genesis-pre-tvos2.iso = copia).
+build2-slot attempt1: FALLO install-packages (mi sed de CRLF corrupta en
+genesis.list.chroot: quito la 'r' final a 4 paquetes; corregido byte a byte).
+attempt2 (retry): FALLO hook 0986 weston (mi copia stage pre-APK piso las
+altas de APK en la lista: weston/pipewire/pipewire-pulse restauradas por
+diff de sets instalados APK vs build1 desde build-apk.log).
+attempt3: 54e05439...e79 OK (boot revelo foco de teclado y menu superficie).
+attempt4: matado a los ~90s (fase tar) tras ver esas capturas.
+attempt5: 3929c27a...7b3 OK (boot: foco mejor, superficie ok).
+attempt6: c4c99a66...a0a OK (boot: shelf/ejec-close ok; '/' y deskbar con
+harness XTest defectuoso; superficie sin menu por click en barra).
+attempt7 (+TV-home): bb1c5fe7...9b64 OK (boot: autostart no disparaba por
+allowlist del hook 0950; diag por pvfs/ISO y hook).
+attempt8 (final): f2059e85...db53 OK = genesis.iso canonico actual y
+genesis-build2.iso (alias verificado mismo sha). Backups:
+genesis-pre-tvos.iso = wine2 17f25151..., genesis-pre-tvos2.iso = build1
+b78a2a1f..., genesis-pre-tvos3.iso = ISO de APK2 3ccac6d1...,
+genesis-pre-tvos4.iso = attempt7 bb1c5fe7..., genesis-pre-wine2.iso intacto.
+Desviacion declarada: la consigna permitia 1 retry de cache; los intentos
+extra fueron errores propios de staging (lista de paquetes, foco, autostart)
+corregidos hasta dejar el producto probado por piezas en cada boot.

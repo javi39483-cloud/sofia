@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SofIA Shell — prototipo tvOS (staging)</title>
+<style>
+  /* SofIA tokens (from login-logo DESIGN.md + shell main.qml)
+     blue #388CF8 / violet #7A3FF2 / pink #FF5F9E ; shell surfaces #1F2739, border #2B364E */
+  :root{
+    --blue:#388CF8; --violet:#7A3FF2; --pink:#FF5F9E;
+    --ink:#FFFFFF; --sub:#B8C2D9; --faint:#8FA0BE;
+    --card:#1F2739; --card2:#26324A; --border:#2B364E; --focus:#6AA6FF;
+    --ease-out:cubic-bezier(.23,1,.32,1);
+    --ease-io:cubic-bezier(.77,0,.175,1);
+    --focus-scale:1.06;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    font-family:"Segoe UI",system-ui,-apple-system,"Noto Sans",sans-serif;
+    color:var(--ink);
+    /* desktop backdrop behind the windowed Shell (windowed adaptation) */
+    background:
+      radial-gradient(900px 500px at 15% 10%, rgba(122,63,242,.28), transparent 60%),
+      radial-gradient(800px 500px at 90% 90%, rgba(56,140,248,.22), transparent 60%),
+      linear-gradient(160deg,#121A33 0%, #0B1026 55%, #17102E 100%);
+    overflow:hidden;
+  }
+  /* rendered as the launcher WINDOW (920x740 shipped, shown larger here), not fullscreen TV */
+  .shell{
+    position:relative; height:calc(100vh - 48px); margin:24px auto; max-width:1240px;
+    border-radius:24px; border:1px solid rgba(255,255,255,.20);
+    background:linear-gradient(180deg,#131B30 0%, #0E1527 100%);
+    box-shadow:0 30px 80px rgba(0,0,0,.55);
+    overflow:hidden; display:flex; flex-direction:column;
+    transition: height .25s var(--ease-io), margin .25s var(--ease-io);
+  }
+  body.tv .shell{height:100vh; margin:0; max-width:none; border-radius:0; border:none}
+  /* ambient glow following focus (High tier only) */
+  #ambient{position:absolute; width:720px; height:720px; border-radius:50%;
+    left:0; top:0; pointer-events:none; opacity:.75; filter:blur(28px);
+    background:radial-gradient(circle, rgba(122,63,242,.35) 0%, transparent 65%);
+    transition:transform .32s var(--ease-out), background .32s var(--ease-out), opacity .2s;
+    will-change:transform; z-index:0}
+  /* top bar: minimal (time / search / avatar) */
+  header{position:relative; z-index:3; display:flex; align-items:center; gap:16px;
+    padding:16px 24px 10px}
+  .tileS{width:48px;height:48px;border-radius:16px;background:#fff;border:2px solid rgba(255,255,255,.35);
+    display:grid;place-items:center;color:var(--violet);font-size:26px;font-weight:800;flex:none}
+  .brand{display:flex;flex-direction:column;line-height:1.1}
+  .brand b{font-size:22px;letter-spacing:-.01em}
+  .brand span{font-size:12.5px;color:var(--sub)}
+  .searchpill{flex:1; max-width:520px; margin:0 auto; height:46px; border-radius:23px;
+    background:#283044; border:1px solid #1F2A3D; display:flex; align-items:center; gap:10px; padding:0 16px}
+  .searchpill:focus-within{border-color:var(--blue); border-width:2px}
+  .searchpill svg{flex:none;opacity:.8}
+  .searchpill input{flex:1;background:transparent;border:none;outline:none;color:#fff;font-size:15px;font-family:inherit}
+  .searchpill input::placeholder{color:var(--faint)}
+  .clock{text-align:right;line-height:1.1;flex:none}
+  .clock b{font-size:24px;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+  .clock span{display:block;font-size:12px;color:var(--sub)}
+  .avatar{width:44px;height:44px;border-radius:50%;flex:none;
+    background:linear-gradient(135deg,var(--blue),var(--violet) 55%,var(--pink));
+    display:grid;place-items:center;font-weight:700;font-size:16px;border:2px solid rgba(255,255,255,.35)}
+  .tvmode{flex:none;height:38px;padding:0 14px;border-radius:19px;border:1px solid var(--border);
+    background:#151C2B;color:var(--sub);font:600 13px inherit;cursor:pointer}
+  .tvmode[aria-pressed="true"]{background:linear-gradient(90deg,var(--blue),var(--violet));color:#fff;border-color:transparent}
+  .tvmode:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  /* segmented (kept, slim) */
+  .seg{position:relative;z-index:3;align-self:flex-start;margin:2px 24px 0;height:40px;border-radius:14px;
+    background:#151C2B;border:1px solid var(--border);display:flex;padding:3px}
+  .seg button{border:none;background:transparent;color:var(--sub);font:600 14px inherit;
+    padding:0 18px;border-radius:11px;cursor:pointer;min-width:132px}
+  .seg button[aria-selected="true"]{background:linear-gradient(90deg,var(--blue),var(--violet));color:#fff}
+  .seg button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+  main{position:relative;z-index:2;flex:1;overflow-y:auto;overflow-x:hidden;padding:14px 24px 18px;scrollbar-width:thin}
+  h2.sect{font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);
+    margin:10px 2px 10px;font-weight:700}
+  /* shelf row: large wide cards, horizontal */
+  .shelf{display:flex;gap:16px;overflow-x:auto;padding:14px 6px 16px;scrollbar-width:none}
+  .shelf::-webkit-scrollbar{display:none}
+  .shelfcard{flex:0 0 230px;height:128px;border-radius:20px;position:relative;cursor:pointer;
+    border:1px solid var(--border);color:#fff;text-align:left;padding:16px;font-family:inherit;
+    display:flex;flex-direction:column;justify-content:space-between;
+    transition:transform .18s var(--ease-out), box-shadow .18s var(--ease-out), border-color .18s;
+    transform-origin:center}
+  .shelfcard .glyph{width:52px;height:52px;border-radius:16px;background:rgba(6,10,24,.38);
+    display:grid;place-items:center}
+  .shelfcard .nm{font-size:18px;font-weight:700;letter-spacing:-.01em}
+  .shelfcard .ds{font-size:12.5px;color:rgba(255,255,255,.85)}
+  .shelfcard.focused{transform:scale(var(--focus-scale));border-color:var(--focus);border-width:2px;z-index:2}
+  /* main grid: larger tiles ~164px (was 120x118) */
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(164px,1fr));gap:16px;padding:10px 6px 18px}
+  body.tv .grid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:22px}
+  .card{height:158px;border-radius:20px;background:var(--card);border:1px solid var(--border);
+    color:var(--ink);cursor:pointer;font-family:inherit;padding:18px 12px 14px;
+    display:flex;flex-direction:column;align-items:center;gap:10px;
+    transition:transform .18s var(--ease-out), box-shadow .18s var(--ease-out), border-color .18s, background .18s;
+    transform-origin:center}
+  body.tv .card{height:184px}
+  .card .ic{width:64px;height:64px;border-radius:18px;background:#24365E;display:grid;place-items:center;flex:none;
+    transition:transform .18s var(--ease-out)}
+  body.tv .card .ic{width:74px;height:74px}
+  .card .lb{font-size:14.5px;line-height:1.25;text-align:center;font-weight:500;
+    transition:font-size .18s var(--ease-out)}
+  .card.focused{background:#2A3B66;border-color:var(--focus);border-width:2px;
+    transform:scale(var(--focus-scale));z-index:2}
+  .card.focused .lb{font-weight:700;font-size:16px}
+  .card.focused .ic{transform:scale(1.06)}
+  .card:active,.shelfcard:active{transform:scale(.97)}
+  .card:focus-visible,.shelfcard:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+  /* tiers (SS2.1): Basic flat, Balanced soft shadow, High glow+ambient */
+  body.tier-balanced .card.focused, body.tier-balanced .shelfcard.focused{
+    box-shadow:0 14px 34px rgba(0,0,0,.45)}
+  body.tier-high .card.focused, body.tier-high .shelfcard.focused{
+    box-shadow:0 18px 44px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.08), 0 0 34px var(--glowc, rgba(56,140,248,.45))}
+  body.tier-basic #ambient{display:none}
+  body.tier-basic .card,body.tier-basic .shelfcard{box-shadow:none!important;transition:none}
+  body.tier-basic .card.focused,body.tier-basic .shelfcard.focused{transform:scale(1.02);box-shadow:none!important}
+  body.tier-balanced #ambient{opacity:.18}
+  .hintbar{position:relative;z-index:3;display:flex;gap:14px;align-items:center;flex-wrap:wrap;
+    padding:8px 24px 14px;font-size:12px;color:var(--faint)}
+  kbd{background:#24365E;color:#DCE6FF;border-radius:5px;padding:1px 6px;font:600 11px inherit}
+  .tierbtns{margin-left:auto;display:flex;gap:6px}
+  .tierbtns button{border:1px solid var(--border);background:#151C2B;color:var(--sub);
+    border-radius:14px;padding:4px 12px;font:600 12px inherit;cursor:pointer}
+  .tierbtns button[aria-pressed="true"]{background:linear-gradient(90deg,var(--blue),var(--violet));color:#fff;border-color:transparent}
+  .toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,16px);z-index:9;
+    background:#1F2739;border:1px solid var(--focus);border-radius:14px;padding:12px 20px;
+    font-size:14.5px;opacity:0;pointer-events:none;transition:opacity .18s var(--ease-out),transform .18s var(--ease-out)}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .empty{display:none;padding:34px;text-align:center;color:var(--sub);font-size:16px}
+
+  /* Escritorio mock (build2 prototype sync, visual mock only) */
+  .widgetstrip{display:flex;align-items:center;gap:16px;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:10px 16px;margin-bottom:12px;flex-wrap:wrap}
+  .widgetstrip .ck b{font-size:20px}
+  .widgetstrip .ck span{display:block;font-size:11px;color:var(--sub)}
+  .storagebar{width:170px;height:9px;border-radius:4px;background:#151C2B;overflow:hidden}
+  .storagebar i{display:block;height:100%;background:var(--blue)}
+  .sizebtn{border:1px solid var(--border);background:#283044;color:var(--sub);border-radius:15px;padding:6px 12px;font:600 11px inherit;cursor:pointer}
+  .sizebtn[aria-pressed="true"]{background:linear-gradient(90deg,var(--blue),var(--violet));color:#fff;border-color:transparent}
+  .desk-surface{position:relative;border:1px solid var(--border);border-radius:20px;min-height:330px;padding:16px;background:radial-gradient(700px 400px at 20% 0%, rgba(122,63,242,.35), transparent 60%),linear-gradient(160deg,#1B2A4A 0%, #101830 60%, #1A1440 100%);overflow:hidden}
+  .desk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(106px,1fr));gap:10px}
+  body.desk-grande .desk-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+  body.desk-pequeno .desk-grid{grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}
+  .desk-icon{background:transparent;border:2px solid transparent;border-radius:14px;color:#fff;padding:12px 6px;display:flex;flex-direction:column;align-items:center;gap:8px;cursor:pointer;font:inherit}
+  .desk-icon.focused{background:#2A3B66;border-color:var(--focus);transform:scale(1.06)}
+  .desk-icon .lb{background:rgba(6,10,24,.62);border-radius:8px;padding:3px 8px;font-size:12px;text-align:center}
+  .desk-icon.focused .lb{font-weight:700}
+  .desk-menu{position:absolute;width:280px;background:#1F2739;border:1px solid var(--focus);border-radius:14px;padding:8px;z-index:5}
+  .desk-menu button{display:block;width:100%;text-align:left;background:transparent;border:none;color:#fff;font:500 13px inherit;padding:9px 10px;border-radius:9px;cursor:pointer}
+  .desk-menu button:hover{background:#26324A}
+  .createbar,.taskstrip{display:flex;gap:10px;align-items:center;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:10px 12px;margin-top:12px;flex-wrap:wrap}
+  .createbar button,.chip{border:1px solid var(--border);background:#283044;color:#fff;border-radius:19px;padding:8px 16px;font:600 12px inherit;cursor:pointer}
+  .chip{display:flex;align-items:center;gap:8px}
+  .chip.min{opacity:.55}
+  .chip .dot{width:22px;height:22px;border-radius:7px;background:var(--blue);display:grid;place-items:center;font-size:11px}
+  .ejec-row{display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px 14px;margin-bottom:8px}
+  .ejec-row.focused{background:#2A3B66;border-color:var(--focus);border-width:2px}
+  .ejec-row .acts{margin-left:auto;display:flex;gap:8px}
+  .ejec-row .acts button{border:1px solid var(--border);background:#283044;color:#fff;border-radius:15px;padding:7px 14px;font:600 12px inherit;cursor:pointer}
+  .ejec-row .acts button.primary{background:linear-gradient(90deg,var(--blue),var(--violet));border-color:transparent}
+  @media (prefers-reduced-motion: reduce){
+    .card,.shelfcard,#ambient,.toast,.shell{transition:opacity .15s!important;transform:none!important}
+    .card.focused,.shelfcard.focused{transform:none!important}
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="shell">
+  <div id="ambient" aria-hidden="true"></div>
+  <header>
+    <div class="tileS" aria-hidden="true">S</div>
+    <div class="brand"><b>SofIA</b><span>Aplicaciones y ajustes rápidos</span></div>
+    <label class="searchpill">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#B8C2D9" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="search" type="text" placeholder="Buscar apps o archivos… (ej.: notas)" aria-label="Buscar aplicaciones">
+    </label>
+    <div class="clock"><b id="clock">--:--</b><span id="date">cargando fecha</span></div>
+    <button class="tvmode" id="tvBtn" aria-pressed="false" title="Pantalla completa, foco grande para usar desde lejos">Modo TV</button>
+    <button class="tvmode" id="tvHomeBtn" aria-pressed="true" title="Modo TV al iniciar: la Shell abre en pantalla completa al entrar (demo)">TV al iniciar</button>
+    <div class="avatar" title="Usuario" aria-label="Usuario">U</div>
+  </header>
+
+  <nav class="seg" role="tablist" aria-label="Páginas">
+    <button role="tab" aria-selected="true" data-page="apps">Aplicaciones</button>
+    <button role="tab" aria-selected="false" data-page="desk">Escritorio</button>
+    <button role="tab" aria-selected="false" data-page="ejec">Ejecución</button>
+    <button role="tab" aria-selected="false" data-page="quick">Panel rápido</button>
+    <button role="tab" aria-selected="false" data-page="ia">SofIA</button>
+    <button role="tab" aria-selected="false" data-page="about">Acerca de</button>
+  </nav>
+
+  <main id="main">
+    <section id="page-apps">
+    <h2 class="sect">Sugeridas</h2>
+    <div class="shelf" id="shelf"></div>
+    <h2 class="sect">Todas las aplicaciones</h2>
+    <div class="grid" id="grid"></div>
+    <div class="empty" id="empty">Sin resultados. Probá con «notas» o «archivos».</div>
+    </section>
+
+    <section id="page-desk" style="display:none">
+      <div class="widgetstrip">
+        <div class="ck"><b id="deskClock">--:--</b><span id="deskDate">cargando fecha</span></div>
+        <div>
+          <div style="font-size:11px;color:var(--sub)">Disco /home: 24,0 GB usados de 40,0 GB (16,0 GB libres) · demo</div>
+          <div class="storagebar"><i style="width:60%"></i></div>
+        </div>
+        <span style="font-size:12px;color:var(--sub)">Sin reproducción</span>
+        <span style="margin-left:auto;font-size:11px;color:var(--faint)">Tamaño:</span>
+        <button class="sizebtn" data-size="grande" aria-pressed="false">Grande</button>
+        <button class="sizebtn" data-size="mediano" aria-pressed="true">Mediano</button>
+        <button class="sizebtn" data-size="pequeno" aria-pressed="false">Pequeño</button>
+      </div>
+      <div class="desk-surface" id="deskSurface">
+        <div class="desk-grid" id="deskGrid"></div>
+        <div class="desk-menu" id="deskMenu" style="display:none">
+          <button data-act="nuevo-carpeta">Nuevo ▸ Carpeta</button>
+          <button data-act="nuevo-doc">Nuevo ▸ Documento de texto</button>
+          <button data-act="nuevo-nota">Nuevo ▸ Nota</button>
+          <button data-act="nuevo-web">Nuevo ▸ Acceso web</button>
+          <button data-act="nuevo-writer">Nuevo ▸ Documento de Writer</button>
+          <button data-act="nuevo-calc">Nuevo ▸ Hoja de cálculo</button>
+          <button data-act="nuevo-impress">Nuevo ▸ Presentación</button>
+          <button data-act="nuevo-ia">Nuevo ▸ Crear app con IA</button>
+          <button data-act="sort-nombre">Ordenar por nombre</button>
+          <button data-act="actualizar">Actualizar</button>
+          <button data-act="fondo">Cambiar fondo ▸</button>
+          <button data-act="vaciar">Vaciar papelera</button>
+        </div>
+      </div>
+      <div class="createbar">
+        <button data-create="carpeta">+ Carpeta</button>
+        <button data-create="doc">+ Documento</button>
+        <button data-create="nota">+ Nota</button>
+        <button data-create="web">+ Acceso web</button>
+        <span style="margin-left:auto;font-size:11px;color:var(--faint)">Demo: clic derecho en el fondo abre el menú Nuevo</span>
+      </div>
+      <div class="taskstrip">
+        <b style="font-size:13px">Ejecución</b>
+        <span id="deskTasks" style="display:flex;gap:8px;flex-wrap:wrap"></span>
+      </div>
+    </section>
+
+    <section id="page-ejec" style="display:none">
+      <h2 class="sect">Ejecución — tareas vivas</h2>
+      <p style="color:var(--sub);font-size:13px;margin:0 2px 12px">Minimizar no cierra el programa: sigue vivo, marcado Minimizada. Solo Cerrar lo termina. (Mock: los botones cambian el estado demo.)</p>
+      <div id="ejecList"></div>
+      <p id="ejecEmpty" style="display:none;color:var(--sub);font-size:15px;padding:24px 2px">Sin programas en ejecución</p>
+    </section>
+  </main>
+
+  <div class="hintbar">
+    <span><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> moverse</span>
+    <span><kbd>Enter</kbd> abrir</span><span><kbd>/</kbd> buscar</span><span><kbd>Esc</kbd> salir del foco</span>
+    <span id="focusName" aria-live="polite"></span>
+    <div class="tierbtns" role="group" aria-label="Nivel gráfico (prototipo)">
+      <button data-tier="basic" aria-pressed="false">Básica</button>
+      <button data-tier="balanced" aria-pressed="true">Equilibrada</button>
+      <button data-tier="high" aria-pressed="false">Alta</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+"use strict";
+/* Own-art SVG glyphs (stroke icons drawn here, no third-party marks) */
+const G = {
+  calc:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/></svg>',
+  note:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/></svg>',
+  clock:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>',
+  folder:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  gear:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>',
+  photo:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3 3 4-4 4 4"/></svg>',
+  globe:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.9 5.7 3.9 9S14.5 18.4 12 21c-2.5-2.6-3.9-5.7-3.9-9S9.5 5.6 12 3z"/></svg>',
+  term:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12.5 15.5H17"/></svg>',
+  store:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><path d="M4 9l1.5-4h13L20 9M4 9h16M4 9v10a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9M9.5 20v-6h5v6"/></svg>',
+  help:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3A2.6 2.6 0 1 1 12 12.6V14M12 17.2h.01"/></svg>',
+  cal:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
+  music:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>',
+  video:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10.5 5-3v9l-5-3"/></svg>',
+  map:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/></svg>',
+  doc:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
+  eye:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7z"/><circle cx="12" cy="12" r="3"/></svg>',
+  a11y:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><circle cx="12" cy="5" r="2"/><path d="M4 9.5c2.7.7 5.3 1 8 1s5.3-.3 8-1M12 10.5V15l-3 6M12 15l3 6"/></svg>',
+  pen:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1z"/></svg>',
+  cam:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8.5 7 10 4h4l1.5 3"/><circle cx="12" cy="13.5" r="3.5"/></svg>',
+  home:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><rect x="3.5" y="5" width="17" height="16" rx="2"/><rect x="7" y="9" width="10" height="9" rx="1"/><path d="M10.5 18v-4h3v4"/></svg>',
+  trash:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/></svg>'
+};
+const SHELF = [
+  {n:"Calculadora", d:"Cuentas rápidas", g:"calc", c:"#388CF8"},
+  {n:"Notas", d:"Escribir y guardar", g:"note", c:"#7A3FF2"},
+  {n:"Reloj", d:"Hora y alarmas", g:"clock", c:"#FF5F9E"},
+  {n:"Archivos", d:"Tus carpetas", g:"folder", c:"#388CF8"},
+  {n:"Ajustes", d:"Sistema y pantalla", g:"gear", c:"#7A3FF2"},
+  {n:"Fotos", d:"Tus imágenes", g:"photo", c:"#FF5F9E"}
+];
+const APPS = [
+  ["Archivos","folder","#388CF8"],["Ajustes","gear","#7A3FF2"],["Fotos","photo","#FF5F9E"],
+  ["Calculadora","calc","#388CF8"],["Notas","note","#7A3FF2"],["Reloj","clock","#FF5F9E"],
+  ["Firefox","globe","#388CF8"],["Terminal","term","#7A3FF2"],["Descubrir","store","#FF5F9E"],
+  ["Ayuda","help","#388CF8"],["Calendario","cal","#7A3FF2"],["Música","music","#FF5F9E"],
+  ["Videos","video","#388CF8"],["Mapas","map","#7A3FF2"],["Editor de texto","pen","#FF5F9E"],
+  ["Visor de documentos","eye","#388CF8"],["Cámara","cam","#7A3FF2"],["Accesibilidad","a11y","#FF5F9E"]
+];
+const shelfEl=document.getElementById('shelf'), gridEl=document.getElementById('grid'),
+  amb=document.getElementById('ambient'), toast=document.getElementById('toast'),
+  search=document.getElementById('search'), focusName=document.getElementById('focusName');
+SHELF.forEach((a,i)=>{
+  const b=document.createElement('button'); b.className='shelfcard'; b.dataset.zone='shelf'; b.dataset.idx=i;
+  b.style.background=`linear-gradient(180deg, rgba(8,12,28,.18) 0%, rgba(8,12,28,.52) 100%), linear-gradient(135deg, ${a.c} 0%, #141B30 125%)`;
+  b.style.setProperty('--glowc', a.c+'73');
+  b.innerHTML=`<span class="glyph">${G[a.g]}</span><span><span class="nm">${a.n}</span><br><span class="ds">${a.d}</span></span>`;
+  shelfEl.appendChild(b);
+});
+APPS.forEach((a,i)=>{
+  const b=document.createElement('button'); b.className='card'; b.dataset.zone='grid'; b.dataset.idx=i;
+  b.style.setProperty('--glowc', a[2]+'73');
+  b.innerHTML=`<span class="ic">${G[a[1]]}</span><span class="lb">${a[0]}</span>`;
+  gridEl.appendChild(b);
+});
+function visibleCards(){
+  return [...document.querySelectorAll('.shelfcard,.card')].filter(el=>el.offsetParent!==null);
+}
+function colsOf(zone){
+  const els=[...document.querySelectorAll(`[data-zone="${zone}"]`)].filter(el=>el.offsetParent!==null);
+  if(!els.length) return 1;
+  const y0=els[0].getBoundingClientRect().top; let c=0;
+  for(const el of els){ if(Math.abs(el.getBoundingClientRect().top-y0)<8) c++; else break; }
+  return Math.max(1,c);
+}
+let F={zone:'shelf', idx:2};
+function applyFocus(){
+  document.querySelectorAll('.focused').forEach(e=>e.classList.remove('focused'));
+  const el=document.querySelector(`[data-zone="${F.zone}"][data-idx="${F.idx}"]`);
+  if(!el){ focusName.textContent=''; return; }
+  el.classList.add('focused');
+  const name = F.zone==='shelf' ? SHELF[F.idx].n : APPS[F.idx][0];
+  const col = F.zone==='shelf' ? SHELF[F.idx].c : APPS[F.idx][2];
+  focusName.textContent='Foco: '+name;
+  el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'});
+  /* ambient glow follows the focused tile colour/centre (High tier) */
+  const shell=document.getElementById('shell').getBoundingClientRect();
+  const r=el.getBoundingClientRect();
+  const cx=r.left-shell.left+r.width/2-360, cy=r.top-shell.top+r.height/2-360;
+  amb.style.transform=`translate(${cx}px,${cy}px)`;
+  amb.style.background=`radial-gradient(circle, ${col}59 0%, transparent 65%)`;
+  el.style.setProperty('--glowc', col+'73');
+}
+function setFocus(zone,idx){ F={zone,idx}; applyFocus(); }
+function move(dx,dy){
+  const gridCols=colsOf('grid'), shelfCols=visibleCards().filter(e=>e.dataset.zone==='shelf').length;
+  if(dy<0 && F.zone==='grid'){ const row=Math.floor(F.idx/gridCols); if(row===0){ setFocus('shelf', Math.min(F.idx, shelfCols-1)); return; } F.idx-=gridCols; }
+  else if(dy>0 && F.zone==='shelf'){ setFocus('grid', Math.min(F.idx, document.querySelectorAll('.card').length-1)); return; }
+  else if(dy>0 && F.zone==='grid'){ F.idx+=gridCols; const n=document.querySelectorAll('.card').length; if(F.idx>=n) F.idx=n-1; }
+  else if(dy<0 && F.zone==='shelf'){ return; }
+  else if(dx!==0){ F.idx+=dx; const max=(F.zone==='shelf'?shelfCols:document.querySelectorAll('.card').length)-1;
+    if(F.zone==='grid'){ const row=Math.floor(F.idx/gridCols); const rowStart=row*gridCols;
+      if(dx<0 && F.idx<rowStart) F.idx=rowStart; if(dx>0 && F.idx>=rowStart+gridCols) F.idx=rowStart+gridCols-1; }
+    F.idx=Math.max(0,Math.min(max,F.idx)); }
+  applyFocus();
+}
+document.addEventListener('keydown',e=>{
+  if(typeof currentPage!=='undefined' && (currentPage==='desk'||currentPage==='ejec')){
+    deskKeyNav(e);
+    if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Enter'].includes(e.key)) e.preventDefault();
+    return;
+  }
+  if(e.key==='/' && document.activeElement!==search){ e.preventDefault(); search.focus(); return; }
+  if(document.activeElement===search && e.key!=='ArrowDown' && e.key!=='Enter') return;
+  const k={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+  if(k){ e.preventDefault(); if(document.activeElement===search) search.blur(); move(k[0],k[1]); }
+  if(e.key==='Enter'){ e.preventDefault(); openFocused(); }
+  if(e.key==='Escape'){ search.blur(); }
+});
+function openFocused(){
+  const name=F.zone==='shelf'?SHELF[F.idx].n:APPS[F.idx][0];
+  toast.textContent='Abriendo '+name+' (prototipo, sin conexión real)';
+  toast.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>toast.classList.remove('show'),1800);
+}
+document.querySelectorAll('.shelfcard,.card').forEach(el=>{
+  el.addEventListener('mouseenter',()=>{ setFocus(el.dataset.zone,+el.dataset.idx); });
+  el.addEventListener('click',()=>{ setFocus(el.dataset.zone,+el.dataset.idx); openFocused(); });
+});
+search.addEventListener('input',()=>{
+  const q=search.value.trim().toLowerCase(); let shown=0;
+  document.querySelectorAll('.card').forEach((el,i)=>{
+    const hit=!q||APPS[i][0].toLowerCase().includes(q); el.style.display=hit?'':'none'; if(hit)shown++;
+  });
+  document.getElementById('empty').style.display=shown?'none':'block';
+  F={zone:'grid',idx:0}; applyFocus();
+});
+document.querySelectorAll('.seg button').forEach(b=>b.addEventListener('click',()=>setPage(b.dataset.page)));
+/* clock (live JS) */
+function tick(){
+  const d=new Date(), p=n=>String(n).padStart(2,'0');
+  document.getElementById('clock').textContent=p(d.getHours())+':'+p(d.getMinutes());
+  const dc=document.getElementById('deskClock'); if(dc) dc.textContent=p(d.getHours())+':'+p(d.getMinutes());
+  const dias=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+  const meses=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+  const dn=dias[d.getDay()]; document.getElementById('date').textContent=dn.charAt(0).toUpperCase()+dn.slice(1)+' '+d.getDate()+' de '+meses[d.getMonth()];
+  const dd=document.getElementById('deskDate'); if(dd) dd.textContent=document.getElementById('date').textContent;
+}
+tick(); setInterval(tick,1000);
+/* tiers: ?tier=basic|balanced|high (default balanced), buttons mirror it */
+const params=new URLSearchParams(location.search);
+function setTier(t){
+  document.body.classList.remove('tier-basic','tier-balanced','tier-high');
+  document.body.classList.add('tier-'+t);
+  document.querySelectorAll('.tierbtns button').forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.tier===t)));
+}
+setTier(['basic','balanced','high'].includes(params.get('tier'))?params.get('tier'):'balanced');
+document.querySelectorAll('.tierbtns button').forEach(b=>b.addEventListener('click',()=>setTier(b.dataset.tier)));
+document.getElementById('tvBtn').addEventListener('click',e=>{
+  const on=document.body.classList.toggle('tv');
+  e.currentTarget.setAttribute('aria-pressed',String(on)); applyFocus();
+});
+window.addEventListener('resize',applyFocus);
+
+/* ---- Escritorio + Ejecución mocks (build2 sync; visual demo only,
+   no real files/processes: state lives in this page) ---- */
+let currentPage='apps';
+let DESK=[
+  {n:'Este equipo',g:'home'},{n:'Papelera',g:'trash'},{n:'Documentos',g:'folder'},
+  {n:'Descargas',g:'folder'},{n:'Imágenes',g:'photo'},{n:'Música',g:'music'},
+  {n:'Videos',g:'video'},{n:'tvOS-nota.txt',g:'doc'}
+];
+let EJEC=[
+  {title:'Notas — sin título',app:'sofia-shell',min:false},
+  {title:'Calculadora',app:'sofia-shell',min:false},
+  {title:'Archivos — Documentos',app:'dolphin',min:true}
+];
+let deskFocusIdx=2, ejecFocusIdx=0, deskSeq=0;
+function demoToast(msg){ toast.textContent=msg; toast.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>toast.classList.remove('show'),1800); }
+function setPage(page){
+  currentPage=page;
+  document.querySelectorAll('.seg button').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.page===page)));
+  const apps=['apps','desk','ejec'].includes(page)?page:'apps';
+  document.getElementById('page-apps').style.display=apps==='apps'?'':'none';
+  document.getElementById('page-desk').style.display=apps==='desk'?'':'none';
+  document.getElementById('page-ejec').style.display=apps==='ejec'?'':'none';
+  if(apps==='desk') renderDesk();
+  if(apps==='ejec') renderEjec();
+  if(page==='desk') demoToast('Escritorio (mock)');
+  else if(page==='ejec') demoToast('Ejecución (mock): minimizar no cierra');
+  else if(!['apps','desk','ejec'].includes(page)) demoToast('Página «'+page+'»: en el prototipo se muestra Aplicaciones (ver producto)');
+}
+function renderTasks(){
+  const el=document.getElementById('deskTasks'); if(!el) return;
+  el.innerHTML=EJEC.length?EJEC.map((t,i)=>`<button class="chip${t.min?' min':''}" data-task="${i}"><span class="dot">${(t.app.charAt(0)||'S').toUpperCase()}</span>${t.title}${t.min?' · Minimizada':''}</button>`).join(''):'<span style="color:var(--faint);font-size:12px">Sin programas en ejecución</span>';
+  el.querySelectorAll('[data-task]').forEach(b=>b.addEventListener('click',()=>{ const t=EJEC[+b.dataset.task]; if(t){ t.min=false; renderTasks(); renderEjec(); demoToast('Demo: «'+t.title+'» restaurada (mock)'); } }));
+}
+function renderDesk(){
+  const grid=document.getElementById('deskGrid'); if(!grid) return;
+  grid.innerHTML=DESK.map((e,i)=>`<button class="desk-icon${i===deskFocusIdx?' focused':''}" data-i="${i}"><span>${G[e.g]||''}</span><span class="lb">${e.n}</span></button>`).join('');
+  grid.querySelectorAll('.desk-icon').forEach(b=>{
+    b.addEventListener('mouseenter',()=>{ deskFocusIdx=+b.dataset.i; renderDesk(); });
+    b.addEventListener('click',()=>{ deskFocusIdx=+b.dataset.i; renderDesk(); });
+    b.addEventListener('dblclick',()=>openDeskDemo(DESK[+b.dataset.i]));
+  });
+  renderTasks();
+}
+function openDeskDemo(e){ if(e) demoToast('Demo (mock): abrir «'+e.n+'» — en el producto abre Dolphin/el editor.'); }
+function setDeskFocus(i){ deskFocusIdx=Math.max(0,Math.min(DESK.length-1,i)); renderDesk(); }
+function addDeskDemo(kind){
+  deskSeq++;
+  if(kind==='carpeta') DESK.push({n:'Carpeta nueva'+(deskSeq>1?' '+deskSeq:''),g:'folder'});
+  else if(kind==='doc') DESK.push({n:'Sin titulo'+(deskSeq>1?' '+deskSeq:'')+'.txt',g:'doc'});
+  else if(kind==='web') DESK.push({n:'Acceso web demo',g:'globe'});
+  else if(kind==='nota'){ demoToast('Demo (mock): abriría Notas y quedaría en Ejecución'); return; }
+  deskFocusIdx=DESK.length-1; renderDesk();
+  demoToast('Demo (mock): creado en la página, sin tocar el disco');
+}
+function renderEjec(){
+  const list=document.getElementById('ejecList'); if(!list) return;
+  document.getElementById('ejecEmpty').style.display=EJEC.length?'none':'block';
+  list.innerHTML=EJEC.map((t,i)=>`<div class="ejec-row${i===ejecFocusIdx?' focused':''}">
+    <span style="width:36px;height:36px;border-radius:11px;background:#24365E;display:grid;place-items:center;font-weight:700">${(t.app.charAt(0)||'S').toUpperCase()}</span>
+    <span><b>${t.title}</b><br><small style="color:var(--faint)">${t.app} · pid demo${t.min?' · Minimizada':''}</small></span>
+    <span class="acts">
+      <button class="primary" data-act="restore" data-i="${i}">Restaurar</button>
+      <button data-act="minimize" data-i="${i}">Minimizar</button>
+      <button data-act="close" data-i="${i}">Cerrar</button>
+    </span></div>`).join('');
+  list.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{
+    const t=EJEC[+b.dataset.i]; if(!t) return;
+    if(b.dataset.act==='minimize'){ t.min=true; demoToast('Demo: «'+t.title+'» minimizada — sigue en la lista (mock)'); }
+    else if(b.dataset.act==='restore'){ t.min=false; demoToast('Demo: «'+t.title+'» restaurada (mock)'); }
+    else if(b.dataset.act==='close'){ EJEC.splice(+b.dataset.i,1); ejecFocusIdx=Math.min(ejecFocusIdx,Math.max(0,EJEC.length-1)); demoToast('Demo: «'+t.title+'» cerrada (mock)'); }
+    renderEjec(); renderTasks();
+  }));
+}
+function deskKeyNav(e){
+  if(currentPage==='desk'){
+    const cols=8;
+    if(e.key==='ArrowRight') setDeskFocus(deskFocusIdx+1);
+    else if(e.key==='ArrowLeft') setDeskFocus(deskFocusIdx-1);
+    else if(e.key==='ArrowDown') setDeskFocus(deskFocusIdx+cols);
+    else if(e.key==='ArrowUp') setDeskFocus(deskFocusIdx-cols);
+    else if(e.key==='Enter') openDeskDemo(DESK[deskFocusIdx]);
+  } else if(currentPage==='ejec'){
+    if(e.key==='ArrowDown') ejecFocusIdx=Math.min(EJEC.length-1,ejecFocusIdx+1);
+    else if(e.key==='ArrowUp') ejecFocusIdx=Math.max(0,ejecFocusIdx-1);
+    else if(e.key==='Enter'){ const t=EJEC[ejecFocusIdx]; if(t){ t.min=false; demoToast('Demo: «'+t.title+'» restaurada (mock)'); } }
+    renderEjec();
+  }
+}
+document.querySelectorAll('[data-create]').forEach(b=>b.addEventListener('click',()=>{
+  const k=b.dataset.create;
+  if(k==='carpeta') addDeskDemo('carpeta');
+  else if(k==='doc') addDeskDemo('doc');
+  else if(k==='nota') addDeskDemo('nota');
+  else if(k==='web') addDeskDemo('web');
+}));
+document.querySelectorAll('.sizebtn').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.sizebtn').forEach(x=>x.setAttribute('aria-pressed','false'));
+  b.setAttribute('aria-pressed','true');
+  document.body.classList.remove('desk-grande','desk-pequeno');
+  if(b.dataset.size==='grande') document.body.classList.add('desk-grande');
+  if(b.dataset.size==='pequeno') document.body.classList.add('desk-pequeno');
+  demoToast('Demo: tamaño de iconos «'+b.textContent+'» (mock)');
+}));
+const deskSurfaceEl=document.getElementById('deskSurface');
+const deskMenuEl=document.getElementById('deskMenu');
+deskSurfaceEl.addEventListener('contextmenu',e=>{
+  e.preventDefault();
+  const r=deskSurfaceEl.getBoundingClientRect();
+  deskMenuEl.style.display='block';
+  deskMenuEl.style.left=Math.min(e.clientX-r.left, r.width-292)+'px';
+  deskMenuEl.style.top=Math.min(e.clientY-r.top, r.height-260)+'px';
+});
+deskSurfaceEl.addEventListener('click',e=>{ if(e.target===deskSurfaceEl) deskMenuEl.style.display='none'; });
+deskMenuEl.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{
+  deskMenuEl.style.display='none';
+  const a=b.dataset.act;
+  if(a==='nuevo-carpeta') addDeskDemo('carpeta');
+  else if(a==='nuevo-doc') addDeskDemo('doc');
+  else if(a==='nuevo-web') addDeskDemo('web');
+  else if(a==='nuevo-nota') addDeskDemo('nota');
+  else if(a==='nuevo-writer'||a==='nuevo-calc'||a==='nuevo-impress') demoToast('Demo (mock): abriría '+(a==='nuevo-writer'?'Writer':a==='nuevo-calc'?'Calc':'Impress')+' con documento nuevo');
+  else if(a==='nuevo-ia'){ demoToast('Demo (mock): salta a la página SofIA con el pedido listo'); }
+  else if(a==='sort-nombre'){ DESK.sort((x,y)=>x.n.localeCompare(y.n)); renderDesk(); demoToast('Demo (mock): ordenado por nombre'); }
+  else if(a==='actualizar'){ renderDesk(); demoToast('Demo (mock): lista actualizada'); }
+  else if(a==='fondo') demoToast('Demo (mock): cambiar fondo (en el producto, ops wallpaperimage)');
+  else if(a==='vaciar') demoToast('Demo (mock): vaciar papelera pediría confirmación');
+}));
+document.getElementById('tvHomeBtn').addEventListener('click',e=>{
+  const on=e.currentTarget.getAttribute('aria-pressed')!=='true';
+  e.currentTarget.setAttribute('aria-pressed',String(on));
+  demoToast(on?'Demo: Modo TV al iniciar ACTIVADO (mock, pref demo)':'Demo: Modo TV al iniciar desactivado — entraría al escritorio clásico (mock)');
+});
+renderDesk(); renderEjec();
+window.SofiaProto={setFocus,move,getFocus:()=>({...F}),setPage};
+applyFocus();
+</script>
+</body>
+</html>

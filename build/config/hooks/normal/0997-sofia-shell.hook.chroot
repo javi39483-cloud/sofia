@@ -10,7 +10,7 @@ set -eu
 SRC=/usr/share/sofia/shell/main.cpp
 QML=/usr/share/sofia/shell/main.qml
 OUT=/usr/bin/sofia-shell
-for f in "$SRC" "$QML" /usr/share/applications/sofia-shell.desktop /usr/share/sofia/apps.json; do
+for f in "$SRC" "$QML" /usr/share/sofia/shell/FocusCard.qml /usr/share/sofia/shell/ShelfRow.qml /usr/share/sofia/shell/AmbientGlow.qml /usr/share/sofia/shell/TopBar.qml /usr/share/applications/sofia-shell.desktop /usr/share/sofia/apps.json; do
   if [ ! -f "$f" ]; then
     echo "E: genesis shell: required file missing: $f" >&2
     exit 1

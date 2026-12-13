@@ -31,6 +31,10 @@
 #include <QTimer>
 #include <QRegularExpression>
 #include <QProcessEnvironment>
+#include <QStorageInfo>
+#include <QDateTime>
+#include <QDirIterator>
+#include <algorithm>
 
 // Provides image://icon/<name> for QML Image elements (a plain
 // QGuiApplication does not register this provider; proven on host
@@ -66,8 +70,23 @@ class Bridge : public QObject {
     // (Dolphin servicemenus + Notas launch the Shell with these).
     Q_PROPERTY(QString iaContext READ iaContext NOTIFY iaContextChanged)
     Q_PROPERTY(QString iaPreset READ iaPreset NOTIFY iaPresetChanged)
+    // tvOS shell: perf tier for QML (basic|balanced|high).
+    Q_PROPERTY(QString perfTier READ perfTier NOTIFY perfTierChanged)
+    // Desktop-tab tools availability (gio trash / wmctrl windows).
+    Q_PROPERTY(bool gioAvailable READ gioAvailable NOTIFY gioAvailableChanged)
+    Q_PROPERTY(bool wmctrlAvailable READ wmctrlAvailable NOTIFY gioAvailableChanged)
+    // Modo TV al iniciar: persistent pref (~/.config/sofia/shell.json,
+    // default true) + --tv-home CLI request (autostart entry).
+    Q_PROPERTY(bool tvHome READ tvHome NOTIFY tvHomeChanged)
+    Q_PROPERTY(bool tvHomeRequested READ tvHomeRequested NOTIFY tvHomeRequestedChanged)
 public:
     explicit Bridge(QObject *parent = nullptr) : QObject(parent) {
+        m_tvHome = loadTvHomePref();
+        m_perfTier = detectPerfTier();
+        m_gioAvailable = !QStandardPaths::findExecutable(QStringLiteral("gio")).isEmpty();
+        m_wmctrlAvailable = !QStandardPaths::findExecutable(QStringLiteral("wmctrl")).isEmpty();
+        qDebug() << "sofia-shell: perfTier" << m_perfTier
+                 << "gio=" << m_gioAvailable << "wmctrl=" << m_wmctrlAvailable;
         m_searchTimer = new QTimer(this);
         m_searchTimer->setSingleShot(true);
         connect(m_searchTimer, &QTimer::timeout, this, [this]() {
@@ -84,6 +103,33 @@ public:
 
     QString iaContext() const { return m_iaContext; }
     QString iaPreset() const { return m_iaPreset; }
+    QString perfTier() const { return m_perfTier; }
+    bool gioAvailable() const { return m_gioAvailable; }
+    bool wmctrlAvailable() const { return m_wmctrlAvailable; }
+    bool tvHome() const { return m_tvHome; }
+    bool tvHomeRequested() const { return m_tvHomeRequested; }
+    void setTvHomeRequested(bool v) {
+        if (m_tvHomeRequested == v) return;
+        m_tvHomeRequested = v;
+        emit tvHomeRequestedChanged();
+    }
+
+    // Persist {"tvHome": bool} to ~/.config/sofia/shell.json.
+    Q_INVOKABLE bool setTvHomePref(bool v) {
+        QJsonObject o;
+        o.insert(QStringLiteral("tvHome"), v);
+        const QString path = shellPrefPath();
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+        const bool ok = f.write(QJsonDocument(o).toJson(QJsonDocument::Compact)) >= 0;
+        f.close();
+        if (ok && m_tvHome != v) {
+            m_tvHome = v;
+            emit tvHomeChanged();
+        }
+        return ok;
+    }
     void setIaContext(const QString &v) {
         if (m_iaContext == v) return;
         m_iaContext = v;
@@ -474,12 +520,437 @@ public:
         updateWifi();
     }
 
+    // --- Desktop tab ("Escritorio") + Ejecución: narrow argv-only
+    // helpers. Every path is home-confined (resolveUnderHome),
+    // names are sanitized to a single path component, collisions
+    // get -2/-3 suffixes (never silent overwrite), trash is gio
+    // only (reversible, never rm), window ids validated by regex.
+
+    Q_INVOKABLE QString deskDirs() const {
+        QJsonObject o;
+        o.insert(QStringLiteral("home"), homeClean());
+        o.insert(QStringLiteral("escritorio"), deskDirPath(QStringLiteral("escritorio")));
+        o.insert(QStringLiteral("documentos"), deskDirPath(QStringLiteral("documentos")));
+        o.insert(QStringLiteral("descargas"), deskDirPath(QStringLiteral("descargas")));
+        o.insert(QStringLiteral("imagenes"), deskDirPath(QStringLiteral("imagenes")));
+        o.insert(QStringLiteral("musica"), deskDirPath(QStringLiteral("musica")));
+        o.insert(QStringLiteral("videos"), deskDirPath(QStringLiteral("videos")));
+        return jsonCompact(QJsonDocument(o));
+    }
+
+    Q_INVOKABLE QString listDir(const QString &key, int cap) const {
+        const QString dir = deskDirPath(key);
+        QJsonObject rootObj;
+        rootObj.insert(QStringLiteral("dir"), dir);
+        QJsonArray arr;
+        if (QDir(dir).exists()) {
+            const int lim = (cap <= 0) ? 200 : qMin(cap, 500);
+            QFileInfoList infos = QDir(dir).entryInfoList(
+                QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name);
+            std::sort(infos.begin(), infos.end(), [](const QFileInfo &a, const QFileInfo &b) {
+                if (a.isDir() != b.isDir()) return a.isDir();
+                return a.fileName().toLower() < b.fileName().toLower();
+            });
+            int n = 0;
+            for (const QFileInfo &fi : infos) {
+                if (n >= lim) break;
+                const QString nm = fi.fileName();
+                if (nm.startsWith(QLatin1Char('.'))) continue;
+                QJsonObject e;
+                e.insert(QStringLiteral("name"), nm);
+                e.insert(QStringLiteral("path"), QDir::cleanPath(fi.absoluteFilePath()));
+                e.insert(QStringLiteral("isDir"), fi.isDir());
+                e.insert(QStringLiteral("size"), fi.isDir() ? qint64(0) : fi.size());
+                e.insert(QStringLiteral("mtimeMs"), fi.lastModified().toMSecsSinceEpoch());
+                const bool isDesk = nm.toLower().endsWith(QStringLiteral(".desktop"));
+                e.insert(QStringLiteral("isDesktop"), isDesk);
+                e.insert(QStringLiteral("ext"), fi.suffix().toLower());
+                if (isDesk) {
+                    QString icon;
+                    QFile f(fi.absoluteFilePath());
+                    if (f.open(QIODevice::ReadOnly)) {
+                        const QStringList lines = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'));
+                        for (const QString &ln : lines) {
+                            if (ln.startsWith(QStringLiteral("Icon="))) {
+                                icon = ln.mid(5).trimmed();
+                                break;
+                            }
+                        }
+                    }
+                    e.insert(QStringLiteral("icon"), icon);
+                }
+                arr.append(e);
+                ++n;
+            }
+        }
+        rootObj.insert(QStringLiteral("entries"), arr);
+        return jsonCompact(QJsonDocument(rootObj));
+    }
+
+    Q_INVOKABLE QString listRecentDocs(int limit) const {
+        const int lim = (limit <= 0) ? 12 : qMin(limit, 12);
+        QFileInfoList all;
+        const QStringList keys = {QStringLiteral("documentos"),
+                                  QStringLiteral("descargas")};
+        for (const QString &k : keys) {
+            const QString dir = deskDirPath(k);
+            if (!QDir(dir).exists()) continue;
+            const QFileInfoList infos = QDir(dir).entryInfoList(
+                QDir::Files | QDir::NoDotAndDotDot);
+            for (const QFileInfo &fi : infos) {
+                if (fi.fileName().startsWith(QLatin1Char('.'))) continue;
+                all.append(fi);
+            }
+        }
+        std::sort(all.begin(), all.end(), [](const QFileInfo &a, const QFileInfo &b) {
+            return a.lastModified() > b.lastModified();
+        });
+        QJsonArray arr;
+        int n = 0;
+        for (const QFileInfo &fi : all) {
+            if (n >= lim) break;
+            QJsonObject e;
+            e.insert(QStringLiteral("name"), fi.fileName());
+            e.insert(QStringLiteral("path"), QDir::cleanPath(fi.absoluteFilePath()));
+            e.insert(QStringLiteral("size"), fi.size());
+            e.insert(QStringLiteral("mtimeMs"), fi.lastModified().toMSecsSinceEpoch());
+            arr.append(e);
+            ++n;
+        }
+        return jsonCompact(QJsonDocument(QJsonArray(arr)));
+    }
+
+    Q_INVOKABLE QString statPath(const QString &path) const {
+        const QString p = resolveUnderHome(path);
+        QJsonObject o;
+        const QFileInfo fi(p);
+        if (p.isEmpty() || !fi.exists()) {
+            o.insert(QStringLiteral("ok"), false);
+            o.insert(QStringLiteral("error"), QStringLiteral("Fuera de la carpeta personal o inexistente."));
+            return jsonCompact(QJsonDocument(o));
+        }
+        o.insert(QStringLiteral("ok"), true);
+        o.insert(QStringLiteral("name"), fi.fileName());
+        o.insert(QStringLiteral("path"), p);
+        o.insert(QStringLiteral("size"), fi.isDir() ? qint64(0) : fi.size());
+        o.insert(QStringLiteral("mtimeMs"), fi.lastModified().toMSecsSinceEpoch());
+        o.insert(QStringLiteral("isDir"), fi.isDir());
+        o.insert(QStringLiteral("type"), fi.isDir()
+                                        ? QStringLiteral("Carpeta")
+                                        : typeStringFor(fi.suffix().toLower()));
+        return jsonCompact(QJsonDocument(o));
+    }
+
+    Q_INVOKABLE QString createTextDoc(const QString &dirKey,
+                                      const QString &name) const {
+        const QString dir = deskDirPath(dirKey);
+        QDir().mkpath(dir);
+        QString base = sanitizeName(name, QStringLiteral("Sin titulo"));
+        if (base.toLower().endsWith(QStringLiteral(".txt")))
+            base = base.left(base.length() - 4);
+        const QString path = uniqueInDir(dir, base, QStringLiteral(".txt"));
+        QFile f(path);
+        QJsonObject o;
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            o.insert(QStringLiteral("ok"), false);
+            o.insert(QStringLiteral("error"), QStringLiteral("No se pudo crear el documento en ") + dir + QStringLiteral("."));
+            return jsonCompact(QJsonDocument(o));
+        }
+        const QByteArray content = QString::fromUtf8(
+            "Documento nuevo\n\nEscribí acá...\n").toUtf8();
+        const bool wok = f.write(content) == content.size();
+        f.close();
+        o.insert(QStringLiteral("ok"), wok);
+        o.insert(QStringLiteral("path"), path);
+        o.insert(QStringLiteral("name"), QFileInfo(path).fileName());
+        if (!wok)
+            o.insert(QStringLiteral("error"), QStringLiteral("No se pudo escribir el documento."));
+        return jsonCompact(QJsonDocument(o));
+    }
+
+    Q_INVOKABLE QString createFolder(const QString &dirKey,
+                                     const QString &name) const {
+        const QString dir = deskDirPath(dirKey);
+        QDir().mkpath(dir);
+        const QString base = sanitizeName(name, QStringLiteral("Nueva carpeta"));
+        const QString path = uniqueInDir(dir, base, QString());
+        QJsonObject o;
+        const bool ok = QDir().mkdir(path);
+        o.insert(QStringLiteral("ok"), ok);
+        o.insert(QStringLiteral("path"), path);
+        o.insert(QStringLiteral("name"), QFileInfo(path).fileName());
+        if (!ok)
+            o.insert(QStringLiteral("error"), QStringLiteral("No se pudo crear la carpeta en ") + dir + QStringLiteral("."));
+        return jsonCompact(QJsonDocument(o));
+    }
+
+    Q_INVOKABLE QString renamePath(const QString &path,
+                                   const QString &newName) const {
+        const QString p = resolveUnderHome(path);
+        QJsonObject o;
+        const QFileInfo fi(p);
+        if (p.isEmpty() || !fi.exists()) {
+            o.insert(QStringLiteral("ok"), false);
+            o.insert(QStringLiteral("error"), QStringLiteral("El elemento ya no existe."));
+            return jsonCompact(QJsonDocument(o));
+        }
+        const QString clean = sanitizeName(newName, QString());
+        if (clean.isEmpty()) {
+            o.insert(QStringLiteral("ok"), false);
+            o.insert(QStringLiteral("error"), QStringLiteral("Nombre vacío o no válido."));
+            return jsonCompact(QJsonDocument(o));
+        }
+        const QString parent = fi.absolutePath();
+        if (clean == fi.fileName()) {
+            o.insert(QStringLiteral("ok"), true);
+            o.insert(QStringLiteral("path"), p);
+            return jsonCompact(QJsonDocument(o));
+        }
+        QString target = parent + QLatin1Char('/') + clean;
+        if (QFileInfo::exists(target)) {
+            const int dot = clean.lastIndexOf(QLatin1Char('.'));
+            const QString stem = (dot > 0 && !fi.isDir())
+                                     ? clean.left(dot)
+                                     : clean;
+            const QString ext = (dot > 0 && !fi.isDir()) ? clean.mid(dot) : QString();
+            int suf = 2;
+            do {
+                target = parent + QLatin1Char('/')
+                         + stem + QStringLiteral("-%1").arg(suf++) + ext;
+            } while (QFileInfo::exists(target));
+        }
+        const bool ok = QDir(parent).rename(fi.fileName(),
+                                            QFileInfo(target).fileName());
+        o.insert(QStringLiteral("ok"), ok);
+        o.insert(QStringLiteral("path"), target);
+        if (!ok)
+            o.insert(QStringLiteral("error"), QStringLiteral("No se pudo renombrar."));
+        return jsonCompact(QJsonDocument(o));
+    }
+
+    Q_INVOKABLE QString trashPath(const QString &path) const {
+        const QString p = resolveUnderHome(path);
+        QJsonObject o;
+        // Never trash the home-dir roots themselves (Documentos,
+        // Descargas, Escritorio, home, ...).
+        const QStringList roots = {homeClean(),
+                                   deskDirPath(QStringLiteral("escritorio")),
+                                   deskDirPath(QStringLiteral("documentos")),
+                                   deskDirPath(QStringLiteral("descargas")),
+                                   deskDirPath(QStringLiteral("imagenes")),
+                                   deskDirPath(QStringLiteral("musica")),
+                                   deskDirPath(QStringLiteral("videos"))};
+        if (p.isEmpty() || !QFileInfo::exists(p) || roots.contains(p)) {
+            o.insert(QStringLiteral("ok"), false);
+            o.insert(QStringLiteral("error"), QStringLiteral("No se puede enviar eso a la papelera."));
+            return jsonCompact(QJsonDocument(o));
+        }
+        const QString gio = QStandardPaths::findExecutable(QStringLiteral("gio"));
+        if (gio.isEmpty()) {
+            o.insert(QStringLiteral("ok"), false);
+            o.insert(QStringLiteral("error"), QStringLiteral("gio trash no está disponible en esta imagen; abrí Dolphin para moverlo a la Papelera."));
+            return jsonCompact(QJsonDocument(o));
+        }
+        int rc = -1;
+        runCapture(gio, {QStringLiteral("trash"), p}, rc, 8000);
+        o.insert(QStringLiteral("ok"), rc == 0);
+        if (rc != 0)
+            o.insert(QStringLiteral("error"), QStringLiteral("gio trash falló (rc=%1).").arg(rc));
+        return jsonCompact(QJsonDocument(o));
+    }
+
+    Q_INVOKABLE QString emptyTrash() const {
+        const QString gio = QStandardPaths::findExecutable(QStringLiteral("gio"));
+        QJsonObject o;
+        if (gio.isEmpty()) {
+            o.insert(QStringLiteral("ok"), false);
+            o.insert(QStringLiteral("error"), QStringLiteral("gio no está disponible: no se puede vaciar la papelera desde acá."));
+            return jsonCompact(QJsonDocument(o));
+        }
+        int rc = -1;
+        runCapture(gio, {QStringLiteral("trash"), QStringLiteral("--empty")}, rc, 30000);
+        o.insert(QStringLiteral("ok"), rc == 0);
+        if (rc != 0)
+            o.insert(QStringLiteral("error"), QStringLiteral("No se pudo vaciar la papelera (rc=%1).").arg(rc));
+        return jsonCompact(QJsonDocument(o));
+    }
+
+    Q_INVOKABLE QString listWallpapers() const {
+        QJsonArray arr;
+        const QStringList roots = {QStringLiteral("/usr/share/wallpapers/sofia"),
+                                   deskDirPath(QStringLiteral("imagenes"))};
+        const QStringList exts = {QStringLiteral("png"), QStringLiteral("jpg"),
+                                  QStringLiteral("jpeg"), QStringLiteral("webp")};
+        QStringList seen;
+        for (const QString &rootDir : roots) {
+            if (!QDir(rootDir).exists()) continue;
+            QDirIterator it(rootDir, QDir::Files, QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                const QString fp = QDir::cleanPath(it.next());
+                if (!exts.contains(QFileInfo(fp).suffix().toLower())) continue;
+                if (seen.contains(fp)) continue;
+                seen.append(fp);
+                QJsonObject e;
+                e.insert(QStringLiteral("name"), QFileInfo(fp).fileName());
+                e.insert(QStringLiteral("path"), fp);
+                arr.append(e);
+                if (arr.size() >= 40) break;
+            }
+            if (arr.size() >= 40) break;
+        }
+        return jsonCompact(QJsonDocument(arr));
+    }
+
+    Q_INVOKABLE QString homeStorage() const {
+        const QStorageInfo st(QDir::homePath());
+        QJsonObject o;
+        if (!st.isValid()) {
+            o.insert(QStringLiteral("ok"), false);
+            return jsonCompact(QJsonDocument(o));
+        }
+        o.insert(QStringLiteral("ok"), true);
+        o.insert(QStringLiteral("totalBytes"), qint64(st.bytesTotal()));
+        o.insert(QStringLiteral("freeBytes"), qint64(st.bytesAvailable()));
+        return jsonCompact(QJsonDocument(o));
+    }
+
+    Q_INVOKABLE bool openInDolphin(const QString &path) const {
+        const QString p = resolveUnderHome(path);
+        if (p.isEmpty() || !QFileInfo(p).isDir()) return false;
+        return QProcess::startDetached(QStringLiteral("dolphin"),
+                                       QStringList{p});
+    }
+
+    // Abrir con: allowlisted handlers only (argv arrays).
+    Q_INVOKABLE bool openWithPath(const QString &path,
+                                  const QString &handler) const {
+        const QString p = resolveUnderHome(path);
+        if (p.isEmpty() || !QFileInfo::exists(p)) return false;
+        if (handler == QStringLiteral("dolphin"))
+            return QProcess::startDetached(QStringLiteral("dolphin"),
+                                           QStringList{p});
+        if (handler == QStringLiteral("kate"))
+            return QProcess::startDetached(QStringLiteral("kate"),
+                                           QStringList{p});
+        if (handler == QStringLiteral("wine")) {
+            if (!p.toLower().endsWith(QStringLiteral(".exe"))) return false;
+            return QProcess::startDetached(QStringLiteral("/usr/lib/wine/wine64"),
+                                           QStringList{p});
+        }
+        return false;
+    }
+
+    // Creation-by-open for office docs (new unnamed document).
+    Q_INVOKABLE bool launchOffice(const QString &kind) const {
+        QStringList args;
+        if (kind == QStringLiteral("writer"))
+            args << QStringLiteral("--writer");
+        else if (kind == QStringLiteral("calc"))
+            args << QStringLiteral("--calc");
+        else if (kind == QStringLiteral("impress"))
+            args << QStringLiteral("--impress");
+        else
+            return false;
+        return QProcess::startDetached(QStringLiteral("libreoffice"), args);
+    }
+
+    // --- Ejecución: live windows via wmctrl (X11 _NET_WM_STATE for
+    // minimized). Own shell window filtered out by pid.
+    Q_INVOKABLE QString listWindows() const {
+        const QString wmctrl = QStandardPaths::findExecutable(QStringLiteral("wmctrl"));
+        if (wmctrl.isEmpty()) return QStringLiteral("[]");
+        int rc = -1;
+        const QString out = runCapture(wmctrl, {QStringLiteral("-l"),
+                                                QStringLiteral("-p")}, rc, 4000);
+        if (rc != 0) return QStringLiteral("[]");
+        const QString xprop = QStandardPaths::findExecutable(QStringLiteral("xprop"));
+        const qint64 selfPid = QCoreApplication::applicationPid();
+        QJsonArray arr;
+        const QStringList lines = out.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        for (const QString &line : lines) {
+            if (arr.size() >= 64) break;
+            const QStringList tok = line.trimmed().split(QChar(' '), Qt::SkipEmptyParts);
+            if (tok.size() < 5) continue;
+            const QString id = tok.at(0);
+            if (!validWinId(id)) continue;
+            const int pid = tok.at(2).toInt();
+            if (pid <= 0 || pid == selfPid) continue;
+            const QString title = tok.mid(4).join(QStringLiteral(" ")).trimmed();
+            if (title.isEmpty()) continue;
+            {   // skip Plasma shell internal windows (desktop/panel bits)
+                QFile comm(QStringLiteral("/proc/%1/comm").arg(pid));
+                QString app0;
+                if (comm.open(QIODevice::ReadOnly))
+                    app0 = QString::fromUtf8(comm.readAll()).trimmed();
+                if (app0 == QStringLiteral("plasmashell")) continue;
+            }
+            bool minimized = false;
+            if (!xprop.isEmpty()) {
+                int xrc = -1;
+                const QString xo = runCapture(
+                    xprop, {QStringLiteral("-id"), id,
+                            QStringLiteral("_NET_WM_STATE")}, xrc, 1500);
+                minimized = (xrc == 0 && xo.contains(QStringLiteral("HIDDEN")));
+            }
+            QString app;
+            QFile comm(QStringLiteral("/proc/%1/comm").arg(pid));
+            if (comm.open(QIODevice::ReadOnly))
+                app = QString::fromUtf8(comm.readAll()).trimmed();
+            QJsonObject e;
+            e.insert(QStringLiteral("id"), id);
+            e.insert(QStringLiteral("desktop"), tok.at(1).toInt());
+            e.insert(QStringLiteral("pid"), pid);
+            e.insert(QStringLiteral("title"), title);
+            e.insert(QStringLiteral("app"), app);
+            e.insert(QStringLiteral("minimized"), minimized);
+            arr.append(e);
+        }
+        return jsonCompact(QJsonDocument(arr));
+    }
+
+    Q_INVOKABLE bool activateWindow(const QString &id) const {
+        if (!validWinId(id)) return false;
+        const QString wmctrl = QStandardPaths::findExecutable(QStringLiteral("wmctrl"));
+        if (wmctrl.isEmpty()) return false;
+        int rc = -1;
+        runCapture(wmctrl, {QStringLiteral("-i"), QStringLiteral("-r"), id,
+                            QStringLiteral("-b"), QStringLiteral("remove,hidden")},
+                   rc, 3000);
+        rc = -1;
+        runCapture(wmctrl, {QStringLiteral("-i"), QStringLiteral("-a"), id}, rc, 3000);
+        return rc == 0;
+    }
+
+    Q_INVOKABLE bool minimizeWindow(const QString &id) const {
+        if (!validWinId(id)) return false;
+        const QString wmctrl = QStandardPaths::findExecutable(QStringLiteral("wmctrl"));
+        if (wmctrl.isEmpty()) return false;
+        int rc = -1;
+        runCapture(wmctrl, {QStringLiteral("-i"), QStringLiteral("-r"), id,
+                            QStringLiteral("-b"), QStringLiteral("add,hidden")},
+                   rc, 3000);
+        return rc == 0;
+    }
+
+    Q_INVOKABLE bool closeWindow(const QString &id) const {
+        if (!validWinId(id)) return false;
+        const QString wmctrl = QStandardPaths::findExecutable(QStringLiteral("wmctrl"));
+        if (wmctrl.isEmpty()) return false;
+        int rc = -1;
+        runCapture(wmctrl, {QStringLiteral("-i"), QStringLiteral("-c"), id}, rc, 3000);
+        return rc == 0;
+    }
+
 signals:
     void muteStateChanged();
     void wifiStateChanged();
     void fileSearchFinished(const QString &json);
     void iaContextChanged();
     void iaPresetChanged();
+    void perfTierChanged();
+    void gioAvailableChanged();
+    void tvHomeChanged();
+    void tvHomeRequestedChanged();
     void sofiaAiProposalFinished(const QString &json);
 
 private:
@@ -493,6 +964,182 @@ private:
     int m_activeSeq = 0;
     QString m_iaContext;
     QString m_iaPreset;
+    QString m_perfTier = QStringLiteral("balanced");
+    bool m_gioAvailable = false;
+    bool m_wmctrlAvailable = false;
+    bool m_tvHome = true;
+    bool m_tvHomeRequested = false;
+
+    static QString shellPrefPath() {
+        return homeClean() + QStringLiteral("/.config/sofia/shell.json");
+    }
+
+    static bool loadTvHomePref() {
+        QFile f(shellPrefPath());
+        if (!f.open(QIODevice::ReadOnly)) return true;  // default: TV home on
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+        if (!doc.isObject()) return true;
+        const QJsonValue v = doc.object().value(QStringLiteral("tvHome"));
+        return v.isBool() ? v.toBool() : true;
+    }
+
+    static QString jsonCompact(const QJsonDocument &doc) {
+        return QString::fromUtf8(doc.toJson(QJsonDocument::Compact));
+    }
+
+    static QString homeClean() {
+        return QDir::cleanPath(QDir::homePath());
+    }
+
+    static bool underHome(const QString &cleaned) {
+        if (cleaned.isEmpty()) return false;
+        const QString h = homeClean();
+        return cleaned == h || cleaned.startsWith(h + QLatin1Char('/'));
+    }
+
+    // Expand ~/..., absolute, or home-relative; clean; require
+    // under $HOME. Returns empty when outside.
+    static QString resolveUnderHome(const QString &raw) {
+        QString r = raw.trimmed();
+        if (r.isEmpty()) return QString();
+        if (r == QStringLiteral("~"))
+            r = homeClean();
+        else if (r.startsWith(QStringLiteral("~/")))
+            r = homeClean() + r.mid(1);
+        else if (!r.startsWith(QLatin1Char('/')))
+            r = homeClean() + QLatin1Char('/') + r;
+        const QString cleaned = QDir::cleanPath(r);
+        return underHome(cleaned) ? cleaned : QString();
+    }
+
+    static QString xdgDir(QStandardPaths::StandardLocation loc,
+                          const QString &fallbackSub) {
+        QString p = QStandardPaths::writableLocation(loc);
+        if (p.isEmpty() || !underHome(QDir::cleanPath(p)))
+            p = homeClean() + QLatin1Char('/') + fallbackSub;
+        if (!QDir(p).exists()) {
+            const QString alt = homeClean() + QLatin1Char('/') + fallbackSub;
+            if (QDir(alt).exists()) p = alt;
+        }
+        return QDir::cleanPath(p);
+    }
+
+    static QString deskDirPath(const QString &key) {
+        const QString k = key.trimmed().toLower();
+        if (k == QStringLiteral("escritorio"))
+            return homeClean() + QStringLiteral("/Escritorio");
+        if (k == QStringLiteral("documentos")) {
+            QString p = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+            if (p.isEmpty() || !underHome(QDir::cleanPath(p)))
+                p = homeClean() + QStringLiteral("/Documentos");
+            if (!QDir(p).exists()) {
+                const QString alt = homeClean() + QStringLiteral("/Documentos");
+                if (QDir(alt).exists()) p = alt;
+            }
+            return QDir::cleanPath(p);
+        }
+        if (k == QStringLiteral("descargas"))
+            return xdgDir(QStandardPaths::DownloadLocation, QStringLiteral("Descargas"));
+        if (k == QStringLiteral("imagenes")) {
+            QString p = xdgDir(QStandardPaths::PicturesLocation, QStringLiteral("Imágenes"));
+            return p;
+        }
+        if (k == QStringLiteral("musica"))
+            return xdgDir(QStandardPaths::MusicLocation, QStringLiteral("Música"));
+        if (k == QStringLiteral("videos"))
+            return xdgDir(QStandardPaths::MoviesLocation, QStringLiteral("Videos"));
+        return homeClean();
+    }
+
+    // Single path component, no traversal, no control chars.
+    static QString sanitizeName(const QString &raw, const QString &fallback) {
+        QString n = QFileInfo(raw.trimmed()).fileName().trimmed();
+        QString out;
+        for (const QChar &c : n) {
+            if (c.unicode() >= 32 && c != QLatin1Char('\\'))
+                out += c;
+        }
+        while (out.endsWith(QLatin1Char('.')) || out.endsWith(QLatin1Char(' ')))
+            out.chop(1);
+        if (out.size() > 80) out = out.left(80);
+        if (out.isEmpty() || out == QStringLiteral(".") || out == QStringLiteral(".."))
+            return fallback;
+        return out;
+    }
+
+    static QString uniqueInDir(const QString &dir, const QString &base,
+                               const QString &ext) {
+        QString cand = dir + QLatin1Char('/') + base + ext;
+        if (!QFileInfo::exists(cand)) return cand;
+        int suf = 2;
+        do {
+            cand = dir + QLatin1Char('/') + base
+                   + QStringLiteral("-%1").arg(suf++) + ext;
+        } while (QFileInfo::exists(cand));
+        return cand;
+    }
+
+    static bool validWinId(const QString &id) {
+        static const QRegularExpression re(QStringLiteral("^0x[0-9a-fA-F]+$"));
+        return re.match(id.trimmed()).hasMatch();
+    }
+
+    static QString typeStringFor(const QString &ext) {
+        if (ext == QStringLiteral("txt") || ext == QStringLiteral("md"))
+            return QStringLiteral("Documento de texto");
+        if (ext == QStringLiteral("desktop"))
+            return QStringLiteral("Acceso directo");
+        if (ext == QStringLiteral("png") || ext == QStringLiteral("jpg") ||
+            ext == QStringLiteral("jpeg") || ext == QStringLiteral("gif") ||
+            ext == QStringLiteral("webp"))
+            return QStringLiteral("Imagen");
+        if (ext == QStringLiteral("mp3") || ext == QStringLiteral("wav") ||
+            ext == QStringLiteral("flac") || ext == QStringLiteral("ogg"))
+            return QStringLiteral("Audio");
+        if (ext == QStringLiteral("mp4") || ext == QStringLiteral("mkv") ||
+            ext == QStringLiteral("webm") || ext == QStringLiteral("avi"))
+            return QStringLiteral("Video");
+        if (ext == QStringLiteral("pdf"))
+            return QStringLiteral("PDF");
+        if (ext == QStringLiteral("exe") || ext == QStringLiteral("msi"))
+            return QStringLiteral("Programa de Windows");
+        if (ext.isEmpty()) return QStringLiteral("Archivo");
+        return QStringLiteral("Archivo (%1)").arg(ext);
+    }
+
+    // Tier source (tvOS shell integration): SOFIA_PERF_TIER env
+    // override (basic|balanced|high, Spanish aliases accepted),
+    // else auto by RAM from /proc/meminfo: basic < 3 GiB,
+    // balanced < 8 GiB, high otherwise. Spec SS2.1 bands are
+    // 2 GB minimum (basic), 4-8 GB (balanced), 8 GB+ (high); the
+    // 3 GiB threshold fills the 2-4 GB gap in the spec table.
+    static QString detectPerfTier() {
+        const QString env = qEnvironmentVariable("SOFIA_PERF_TIER")
+                                .trimmed().toLower();
+        if (env == QStringLiteral("basic") ||
+            env == QStringLiteral("basica") ||
+            env == QStringLiteral("básica"))
+            return QStringLiteral("basic");
+        if (env == QStringLiteral("balanced") ||
+            env == QStringLiteral("equilibrada"))
+            return QStringLiteral("balanced");
+        if (env == QStringLiteral("high") ||
+            env == QStringLiteral("alta"))
+            return QStringLiteral("high");
+        qint64 kb = -1;
+        QFile f(QStringLiteral("/proc/meminfo"));
+        if (f.open(QIODevice::ReadOnly)) {
+            const QString all = QString::fromUtf8(f.readAll());
+            static const QRegularExpression re(
+                QStringLiteral("MemTotal:\\s*(\\d+)"));
+            const QRegularExpressionMatch m = re.match(all);
+            if (m.hasMatch()) kb = m.captured(1).toLongLong();
+        }
+        if (kb < 0) return QStringLiteral("balanced");
+        if (kb < 3145728) return QStringLiteral("basic");
+        if (kb < 8388608) return QStringLiteral("balanced");
+        return QStringLiteral("high");
+    }
     QProcess *m_aiProc = nullptr;
     QTimer *m_aiTimer = nullptr;
     QString m_aiContextDir;
@@ -686,6 +1333,7 @@ int main(int argc, char *argv[]) {
     QString qmlPath = QStringLiteral("/usr/share/sofia/shell/main.qml");
     QString iaContextArg;
     QString iaPresetArg;
+    bool tvHomeArg = false;
     // Task 12 CLI: --ia-context=<path> | --ia-preset=<text> |
     // --ia-file=<path> (context=its dir, preset="Resume y sugiere
     // acciones para: <path>"). A bare non-option arg1 stays the QML
@@ -714,12 +1362,19 @@ int main(int argc, char *argv[]) {
             const QString f = QString::fromLocal8Bit(argv[++i]);
             iaContextArg = QFileInfo(f).absolutePath();
             iaPresetArg = QStringLiteral("Resume y sugiere acciones para: ") + f;
+        } else if (a == QStringLiteral("--tv-home")) {
+            tvHomeArg = true;
         } else if (!a.startsWith(QLatin1Char('-'))) {
             qmlPath = a;
         }
     }
     bridge.setIaContext(iaContextArg);
     bridge.setIaPreset(iaPresetArg);
+    bridge.setTvHomeRequested(tvHomeArg);
+    if (tvHomeArg && !bridge.tvHome()) {
+        qDebug() << "sofia-shell: --tv-home but pref tvHome=false, exiting";
+        return 0;
+    }
     engine.load(QUrl::fromLocalFile(qmlPath));
     if (engine.rootObjects().isEmpty()) {
         qWarning() << "sofia-shell: failed to load" << qmlPath;

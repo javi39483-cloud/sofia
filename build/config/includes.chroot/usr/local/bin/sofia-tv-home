@@ -1,0 +1,6 @@
+#!/bin/sh
+# Modo TV al iniciar: wait briefly for the Plasma session/panel to
+# settle, then open the Shell fullscreen (the binary itself exits
+# immediately when the tvHome pref is off in ~/.config/sofia/shell.json).
+sleep 4
+exec /usr/bin/sofia-shell --tv-home "$@"
