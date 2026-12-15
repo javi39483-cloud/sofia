@@ -1,0 +1,12 @@
+#!/bin/sh
+set -u
+PORT=8787
+if ! curl -s -o /dev/null http://127.0.0.1:8787/api/health 2>/dev/null; then
+  setsid nohup python3 /usr/share/sofia/analisis/server.py >/tmp/sofia-analisis.log 2>&1 </dev/null &
+  sleep 1
+fi
+if command -v firefox-esr >/dev/null 2>&1; then
+  exec firefox-esr http://127.0.0.1:8787/
+else
+  exec firefox http://127.0.0.1:8787/
+fi

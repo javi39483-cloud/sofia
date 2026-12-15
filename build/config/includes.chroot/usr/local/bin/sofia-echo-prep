@@ -1,0 +1,13 @@
+#!/bin/sh
+# Preparar un Echo sin Alexa (echo-dot-assist): clona el proyecto
+# oficial (MIT) la primera vez y ejecuta su setup guiado.
+# El desbloqueo del Echo lo hace la propia guia (hilo XDA del
+# modelo); esto solo prepara las herramientas y el instalador.
+set -u
+DIR="${HOME:-/home/user}/echo-dot-assist"
+if [ ! -d "$DIR/.git" ]; then
+  echo "Descargando echo-dot-assist (GitHub, MIT) en $DIR ..."
+  git clone https://github.com/Gamer92000/echo-dot-assist "$DIR" || exit 1
+fi
+cd "$DIR" || exit 1
+exec ./scripts/setup.sh "$@"

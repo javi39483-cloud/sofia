@@ -123,6 +123,19 @@ Apps incluidas que podés abrir desde el dock o buscándolas:
   sistema), **Fotos** (galería), **Reloj**, **Calculadora**, **Notas**.
 - **Firefox** para navegar.
 
+**Las 3 vistas del sistema (TV, Hogar y Clásico):**
+
+- Al entrar, la pantalla de bienvenida te deja elegir el modo y tu
+  elección queda guardada (por ejemplo, Modo TV).
+- **TV** y **Hogar** ocupan toda la pantalla, con la barra inferior
+  de SofIA en lugar del panel de Plasma; **Clásico** es el escritorio
+  Plasma de siempre, con su panel.
+- Para cambiar de vista: **Ctrl+Alt+V** (cicla entre las vistas) o
+  el botón **«Cambiar vista»**.
+- Si cerrás la ventana de SofIA (la ✕ de la barra superior) estando
+  en TV, volvés a **Clásico** (sin pantalla negra); desde ahí,
+  Ctrl+Alt+V te devuelve a TV con su barra.
+
 ## 5. La IA de SofIA (panel)
 
 Abrí el panel de IA con el botón **IA** del dock (o el icono SofIA del
@@ -283,6 +296,28 @@ Genesis trae las herramientas para convertir un Echo compatible en un satélite 
 > Nota de roadmap: el explorador rápido **rustyfiles** todavía no tiene versión para Linux (su puerto está en desarrollo). Cuando upstream publique build para Linux, se integra como app de Archivos.
 >
 > Referencia (no instalada): la plantilla `Donohue/alexa` (2016) es un tutorial «Hello World» para crear skills propias de Alexa en AWS Lambda — sirve como ejemplo si algún día querés un skill tuyo en la nube de Amazon, pero no es un asistente para correr adentro de Genesis, y va contra la ruta local de este apartado (sin Amazon).
+
+## 9d. Análisis SofIA: resumí, entrevistá y estudiá documentos
+
+Abrí **«Análisis SofIA»** en el grid de apps (o corré `sofia-analisis`):
+levanta un servidor local en `127.0.0.1:8787` y abre la página en el
+navegador. Todo corre en tu máquina; el servidor solo reenvía tu pedido
+a tu proveedor.
+
+- **Tu clave, tu proveedor:** elegí DeepSeek, OpenAI o Personalizado
+  (URL base y modelo editables) y pegá tu API key. La configuración se
+  guarda solo en el navegador (localStorage); el servidor local no la
+  guarda y la ISO no trae ninguna clave.
+- **El documento:** podés pegar texto o cargar archivos de texto
+  (`.txt`, `.md`, `.html`, `.json`, `.csv`) con el selector. Para un
+  PDF, pegá su texto en el cuadro (la página no carga PDFs
+  directamente).
+- **Modos:** Resumen, Entrevista (Anfitrión, Invitado y Experto),
+  Preguntas y respuestas, y Estudio (ideas clave + preguntas de
+  repaso). Después podés hacer preguntas de seguimiento sobre el
+  mismo documento.
+- **Resultado:** tocá **Descargar .md** para guardar el análisis como
+  archivo Markdown (`analisis-sofia.md`).
 
 ## 10. Límites honestos de v1
 

@@ -33,9 +33,9 @@ El inspector analiza el paquete `.ipa` sin ejecutarlo y genera un informe sobre 
 
 ## Estado v1
 
-ISO actual (`build/genesis.iso`): **1501102080 bytes**, sha256
-`bd52bd5c59da2a3b35080c060ef69341203d70bf9ddf513b1fc5f45f0c6c062f`
-(logo v2 + Task 8 + fix Task 12 dentro; git HEAD `c3c9554` al preparar Task 11).
+ISO actual (`build/genesis.iso`): **1541996544 bytes**, sha256
+`1aaf9ea8b8bb572bdca106ad1a30422d6cf23babf6a06140ee59677e45b2520e`
+(capas absolutas TV/Hogar/Clásico + herramientas Echo + Análisis SofIA + fixes Waydroid dentro; verificar en hardware real antes del tag v1.0.0).
 
 **Sin sobreventa:** lo probado en VM/QEMU está marcado como tal. La prueba
 en **hardware real es PENDIENTE del usuario** (`docs/checklist-hardware.md`,

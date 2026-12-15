@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Preparar Echo (sin Alexa)
+Name[es]=Preparar Echo (sin Alexa)
+Comment=Convierte un Echo compatible en satelite de voz local (Home Assistant)
+Comment[es]=Convierte un Echo compatible en satélite de voz local (Home Assistant)
+Exec=sofia-echo-prep
+Icon=utilities-terminal
+Terminal=true
+Categories=System;Utility;
+StartupNotify=true

@@ -119,6 +119,32 @@ if [ -z "$SOCK" ]; then
   SOCK="wayland-sofia"
 fi
 
+# --- Auto-initialize on first run (standalone use) -------------------
+# /var/lib/waydroid/waydroid.cfg does not survive every boot on the
+# live overlay (verified capasK3: fresh boot -> "Waydroid is not
+# initialized"). sofia-apk-install inits before calling us, but
+# standalone use must self-heal. Reuse images already downloaded
+# under ~/waydroid/images when present (-i); otherwise init
+# downloads them (~1 GB, first time only).
+if [ ! -f /var/lib/waydroid/waydroid.cfg ]; then
+  INIT_ARGS=""
+  if [ -f "$HOME/waydroid/images/system.img" ]; then
+    mkdir -p "$HOME/waydroid/images" 2>/dev/null || true
+    INIT_ARGS="-i $HOME/waydroid/images"
+  fi
+  err "waydroid not initialized (no waydroid.cfg): running init $INIT_ARGS (first run downloads ~1 GB)..."
+  if [ "$(id -u)" = "0" ]; then
+    sudo -n waydroid init $INIT_ARGS >> "$SESS_LOG" 2>&1 \
+      || waydroid init $INIT_ARGS >> "$SESS_LOG" 2>&1 || true
+  elif sudo -n true 2>/dev/null; then
+    sudo -n waydroid init $INIT_ARGS >> "$SESS_LOG" 2>&1 || true
+  else
+    err "waydroid init needs root (passwordless sudo unavailable); run sofia-apk-install once or: sudo waydroid init $INIT_ARGS"
+  fi
+  [ -f /var/lib/waydroid/waydroid.cfg ] \
+    || err "waydroid init did not produce waydroid.cfg; see $SESS_LOG"
+fi
+
 # --- Start the session (detached; it serves its D-Bus name) --------- 
 err "starting waydroid session (WAYLAND_DISPLAY=$SOCK)..."
 WAYLAND_DISPLAY="$SOCK" setsid nohup waydroid session start >> "$SESS_LOG" 2>&1 < /dev/null &
@@ -136,6 +162,25 @@ while [ $i -lt 90 ]; do
       wmctrl -r "Weston Compositor" -e 0,$PX,$PY,$PW,$PH >/dev/null 2>&1 || true
       err "phone frame positioned ${PW}x${PH} at ${PX},${PY}"
     fi
+    # Dismiss the Android lockscreen so the first launched app is
+    # actually visible. Verified 2026-12-15: dismiss-keyguard alone
+    # still left the keyguard up in screencaps (capasK); adding the
+    # MENU keyevent (82) unlocked to the launcher (capasK4). Do NOT
+    # swipe: a long swipe on the launcher opens its long-press menu
+    # over the first app. Best effort only.
+    # Timing (verified capasK5): the container reports RUNNING long
+    # before Android finishes booting; the keyguard only appears at
+    # sys.boot_completed=1, so unlocking before that hits nothing.
+    # Wait for boot completion first (bounded, best effort).
+    for _bc in $(seq 1 60); do
+      BC=$(timeout 10 sudo -n waydroid shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+      [ "$BC" = "1" ] && break
+      sleep 2
+    done
+    timeout 15 sudo -n waydroid shell wm dismiss-keyguard >/dev/null 2>&1 \
+      || timeout 15 waydroid shell wm dismiss-keyguard >/dev/null 2>&1 || true
+    timeout 15 sudo -n waydroid shell input keyevent 82 >/dev/null 2>&1 \
+      || timeout 15 waydroid shell input keyevent 82 >/dev/null 2>&1 || true
     echo "sofia-waydroid-start: session RUNNING"
     waydroid status 2>/dev/null || true
     exit 0

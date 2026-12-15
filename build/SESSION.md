@@ -6890,3 +6890,62 @@ recuadro mínimo dentro de la interfaz. Implementación:
   ventanas restauradas al lanzar la última app — no reproducido
   en homes frescos. Sin commit en esta sesión (el orquestador
   commitea tras su checklist en hardware).
+
+### Intento25 / capasK (2026-12-15)
+
+- ISO intento25: build/genesis.iso 1541996544 bytes, sha256
+  d6440a855c047ea4c86c5949764f320f40dcb66bddfabfb70869d5fedc737a2b
+  (tamaño verificado en disco con Get-Item). Postcheck25 limpio
+  (MISS=0) + tests/verificar_v1.py en host = V1 OK.
+- Capas absolutas verificadas en capasK (intento25):
+  * La pantalla de bienvenida (welcome) entra en fullscreen;
+    elegir Modo TV persiste (homeMode tv).
+  * plasmashell inactivo en TV/Hogar (modewatch), activo en
+    Clásico.
+  * Calc abre in-mode exactamente en 12,150 con tamaño
+    1256x586.
+  * Barra inferior en pseudo-fullscreen: ON = 0,0 1280x800
+    sin _NET_WM_STATE_FULLSCREEN; OFF restaura exactamente
+    12,150 (el fix de doble-place funciona).
+  * Cerrar la ventana Shell (✕ de la TopBar) en TV vuelve a
+    Clásico (pref classic, plasma activo, sin pantalla
+    negra, sin ventana de SofIA); volver a TV (Ctrl+Alt+V)
+    restaura la barra en 744/56.
+  * Reboot sobre la misma persistencia aterriza en Clásico
+    limpio (captura capasK2: solo Plasma).
+- Waydroid en capasK: imágenes descargadas (system.img 1.8G,
+  vendor.img 537M), sesión RUNNING, sys.boot_completed=1,
+  marco de teléfono 295x640 en 492,81, Fossify Notes
+  instalada y lanzada (rc0). LÍMITE HONESTO: el screencap
+  interno seguía mostrando la pantalla de bloqueo de Android
+  (6:42) pese a `wm dismiss-keyguard` — la confirmación
+  visual de la propia app queda pendiente de un fix
+  (probándose en capasK3). No se afirma verificación visual
+  de Fossify.
+- Análisis SofIA en capasK: el servidor responde
+  /api/health ok y sirve el index (16021 bytes); un POST
+  /api/chat con clave falsa retransmite el HTTP 401 del
+  proveedor (esperado). El camino feliz con un proveedor real
+  NO fue probado (necesita la API key propia del usuario).
+  Sin curl en el guest (nota; no es un bug a corregir ahora).
+- Herramientas Echo incluidas en el intento25
+  (sofia-echo-prep presente y ejecutable, verificado en el
+  squashfs y en el guest); la guía §9c ya existe, no se
+  duplica.
+- Quirks conocidos: (1) el ciclo de preferencia con
+  Ctrl+Alt+V puede atrasarse un paso con pulsaciones rápidas
+  del harness — el listener ahora se re-registra cada 5 s;
+  (2) el screendump de QEMU tras Weston muestra el wallpaper
+  (artefacto del harness; son autoritativos el screencap
+  interno del guest y wmctrl); (3) la barra tiene altura
+  efectiva de 56 px frente a la guía de la spec (44–52;
+  coincide con el grosor del panel de Plasma que reemplaza)
+  — ya registrado en los concerns abiertos, se mantiene
+  consistente.
+
+### Intento26/27 / capasK5-K7 (2026-12-15)
+
+- ISO intento26: 1541996544 bytes, sha256 ea67fa3f1d1dd1853b1c0765ec451f37af1432feb094f8e95968ddfe4c0778b8 (auto-init Waydroid en sofia-waydroid-start + unlock dismiss-keyguard/keyevent82). ISO intento27 (actual publicada): mismo tamano, sha256 1aaf9ea8b8bb572bdca106ad1a30422d6cf23babf6a06140ee59677e45b2520e (fix de timing: espera sys.boot_completed=1 antes de desbloquear). Postcheck MISS=0 + tests/verificar_v1.py = V1 OK en ambas. Respaldos: genesis-pre-fix26.iso (intento25), genesis-pre-fix27.iso (intento26).
+- capasK5 (intento26): auto-init standalone VERIFICADO - log "waydroid not initialized (no waydroid.cfg): running init -i /home/user/waydroid/images" y sesion RUNNING sin cfg previo (el cfg en /var/lib/waydroid no sobrevive boots en el overlay live; sofia-apk-install ya inicializaba, ahora tambien el start standalone).
+- Waydroid unlock, LIMITE HONESTO: capasK4 (intento25; unlock manual dismiss+keyevent82+swipe tras boot_completed) capturo el launcher de Android DESBLOQUEADO (menu long-press visible sobre el home) = Android renderiza in-mode en el marco 295x640. Pero capasK5/K6/K7: el unlock automatico (dismiss/keyevent82 con espera de boot en K6; en K7 tambien swipe+BACK desde terminal) dejo la pantalla de bloqueo de Android en el screencap interno - inconsistente entre boots en QEMU. No se afirma verificacion visual de Fossify: Fossify Notes quedo instalada y lanzada (rc0) en todos los boots, pero su pantalla no se confirmo visualmente. En hardware real el usuario desbloquea con un gesto; el script conserva el best-effort actual (espera boot_completed + dismiss + keyevent 82, sin swipe por el menu que abre).
+- Infra: C: se lleno (2.3 GB libres) y WSL monto su root en solo lectura, matando un build a mitad de paquetes; recuperado con trim + vhdx sparse (C:\WSL\Debian). La tarjeta E: es FAT32 (max. 4 GB por archivo): el vhdx (39 GB) no puede mudarse a E:; decision del usuario: seguir en C:. Genesis vive completo en E:. Un reinicio del servidor de IA mato otro intento de build27 sin publicar; se relanzo OK.

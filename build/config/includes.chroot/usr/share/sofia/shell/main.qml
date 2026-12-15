@@ -1037,6 +1037,9 @@ Window {
                                     var rr = root.contentRect();
                                     bridge.placeWindowInMode(aid, rr.x, rr.y, rr.width, rr.height, true);
                                     root.pseudoFullscreen = false;
+                                    Qt.callLater(function() {
+                                        bridge.placeWindowInMode(aid, rr.x, rr.y, rr.width, rr.height, true);
+                                    });
                                 } else {
                                     bridge.placeWindowInMode(aid, 0, 0, Screen.width, Screen.height, false);
                                     root.pseudoFullscreen = true;

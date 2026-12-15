@@ -51,19 +51,23 @@ int main(int argc, char **argv)
     auto tryRegister = [&]() -> bool {
         return KGlobalAccel::self()->setGlobalShortcut(cycleAction, shortcut);
     };
-    if (!tryRegister()) {
-        std::fprintf(stderr, "sofia-view-listener: global shortcut not registered yet, retrying\n");
-        QTimer *retry = new QTimer(&app);
-        retry->setInterval(5000);
-        QObject::connect(retry, &QTimer::timeout, [retry, tryRegister]() {
-            if (tryRegister()) {
-                std::fprintf(stderr, "sofia-view-listener: Ctrl+Alt+V registered\n");
-                retry->stop();
-            }
-        });
-        retry->start();
-    } else {
+    bool registered = tryRegister();
+    if (registered) {
         std::fprintf(stderr, "sofia-view-listener: Ctrl+Alt+V registered\n");
+    } else {
+        std::fprintf(stderr, "sofia-view-listener: global shortcut not registered yet, retrying\n");
     }
+    // Keep re-asserting the registration: if the kglobalaccel daemon
+    // restarts (session churn on mode switches), the shortcut would
+    // otherwise be lost until this listener is restarted.
+    QTimer *retry = new QTimer(&app);
+    retry->setInterval(5000);
+    QObject::connect(retry, &QTimer::timeout, [&app, &registered, tryRegister]() {
+        const bool now = tryRegister();
+        if (now && !registered)
+            std::fprintf(stderr, "sofia-view-listener: Ctrl+Alt+V registered\n");
+        registered = now;
+    });
+    retry->start();
     return app.exec();
 }

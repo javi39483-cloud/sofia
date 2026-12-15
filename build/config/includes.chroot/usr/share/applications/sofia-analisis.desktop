@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Análisis SofIA
+Name[es]=Análisis SofIA
+Comment=Analizá documentos con IA (resumen, entrevista, estudio)
+Comment[es]=Analizá documentos con IA (resumen, entrevista, estudio)
+Exec=sofia-analisis
+Icon=accessories-text-editor
+Terminal=false
+Categories=Office;Utility;
+StartupNotify=true

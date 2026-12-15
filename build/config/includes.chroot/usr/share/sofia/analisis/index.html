@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Análisis SofIA</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #14181d;
+    --panel: #1c2128;
+    --panel2: #232a33;
+    --border: #39424e;
+    --text: #e6edf3;
+    --muted: #9aa7b4;
+    --accent: #4da3ff;
+    --accent-text: #ffffff;
+    --error: #ff8a80;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+    line-height: 1.5;
+  }
+  header {
+    padding: 20px 24px 4px;
+  }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  header p { margin: 0; color: var(--muted); }
+  main {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 16px 24px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  section {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  h2 { font-size: 1.05rem; margin: 0 0 12px; }
+  label { display: block; font-size: 0.9rem; color: var(--muted); margin: 10px 0 4px; }
+  label:first-of-type { margin-top: 0; }
+  input[type="text"], input[type="password"], select, textarea {
+    width: 100%;
+    background: var(--panel2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font: inherit;
+    font-size: 0.95rem;
+  }
+  textarea { min-height: 140px; resize: vertical; }
+  textarea#pregunta { min-height: 70px; }
+  .hint { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
+  .count { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  .row > div { flex: 1 1 200px; }
+  button {
+    background: var(--accent);
+    color: var(--accent-text);
+    border: 0;
+    border-radius: 6px;
+    padding: 9px 18px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button.secondary {
+    background: transparent;
+    color: var(--accent);
+    border: 1px solid var(--accent);
+  }
+  button:disabled { opacity: 0.5; cursor: wait; }
+  .error { color: var(--error); margin-top: 10px; white-space: pre-wrap; }
+  #resultado {
+    white-space: pre-wrap;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px 14px;
+    min-height: 80px;
+  }
+  #resultado:empty::before {
+    content: "El resultado aparecerá acá.";
+    color: var(--muted);
+  }
+  .turno { margin: 0 0 12px; }
+  .turno .quien { font-weight: 700; }
+  .turno .emocion { color: var(--muted); font-weight: 400; font-size: 0.85rem; }
+  footer {
+    color: var(--muted);
+    font-size: 0.82rem;
+    text-align: center;
+    padding: 4px 24px 24px;
+  }
+  footer a { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Análisis SofIA</h1>
+  <p>Resumí, entrevistá y estudiá documentos con tu proveedor de IA.</p>
+</header>
+
+<main>
+  <section aria-label="Configuración">
+    <h2>Configuración</h2>
+    <label for="preset">Proveedor</label>
+    <select id="preset">
+      <option value="deepseek">DeepSeek</option>
+      <option value="openai">OpenAI</option>
+      <option value="custom">Personalizado</option>
+    </select>
+    <label for="baseUrl">URL base</label>
+    <input type="text" id="baseUrl" autocomplete="off" spellcheck="false">
+    <label for="modelo">Modelo</label>
+    <input type="text" id="modelo" autocomplete="off" spellcheck="false">
+    <label for="apiKey">API key</label>
+    <input type="password" id="apiKey" autocomplete="off">
+    <p class="hint">La configuración se guarda solo en este navegador (localStorage). El servidor local no la guarda.</p>
+    <div class="row">
+      <div><button id="guardar" type="button" class="secondary">Guardar</button></div>
+    </div>
+    <p class="hint" id="guardado"></p>
+  </section>
+
+  <section aria-label="Documento">
+    <h2>Documento</h2>
+    <label for="tema">Tema</label>
+    <input type="text" id="tema" autocomplete="off" placeholder="Tema del análisis">
+    <label for="documento">Texto del documento</label>
+    <textarea id="documento" placeholder="Pegá el texto del documento acá…"></textarea>
+    <p class="count"><span id="conteo">0</span> caracteres</p>
+    <label for="archivo">O cargar un archivo de texto</label>
+    <input type="file" id="archivo" accept=".txt,.md,.html,.json,.csv,text/plain,text/markdown,text/html,application/json,text/csv">
+    <p class="hint">PDF: pegá el texto o usa la opción de portapapeles del visor.</p>
+    <label for="modo">Modo</label>
+    <select id="modo">
+      <option value="resumen">Resumen</option>
+      <option value="entrevista">Entrevista (Anfitrión, Invitado, Experto)</option>
+      <option value="qa">Preguntas y respuestas</option>
+      <option value="estudio">Estudio (ideas clave + preguntas de repaso)</option>
+    </select>
+    <div class="row" style="margin-top: 14px;">
+      <div><button id="analizar" type="button">Analizar</button></div>
+      <div><button id="descargar" type="button" class="secondary">Descargar .md</button></div>
+    </div>
+    <p class="error" id="error"></p>
+  </section>
+
+  <section aria-label="Resultado">
+    <h2>Resultado</h2>
+    <div id="resultado"></div>
+  </section>
+
+  <section aria-label="Pregunta de seguimiento">
+    <h2>Preguntar sobre el documento</h2>
+    <label for="pregunta">Tu pregunta</label>
+    <textarea id="pregunta" placeholder="Escribí una pregunta de seguimiento…"></textarea>
+    <div class="row" style="margin-top: 12px;">
+      <div><button id="preguntar" type="button" class="secondary">Preguntar</button></div>
+    </div>
+    <p class="hint">Usa el contexto del documento ya analizado.</p>
+    <p class="error" id="error2"></p>
+  </section>
+</main>
+
+<footer>
+  Adaptado de NotebookLLM-Chinese (Apache-2.0, dubeno) — ver NOTICE.
+  <br>Implementación propia para Genesis. Sin paquetes externos: todo corre local.
+</footer>
+
+<script>
+"use strict";
+
+var PRESETS = {
+  deepseek: { baseUrl: "https://api.deepseek.com", modelo: "deepseek-chat" },
+  openai: { baseUrl: "https://api.openai.com/v1", modelo: "gpt-4o-mini" },
+  custom: { baseUrl: "", modelo: "" }
+};
+var CFG_KEY = "sofiaAnalisisCfg";
+
+var presetEl = document.getElementById("preset");
+var baseUrlEl = document.getElementById("baseUrl");
+var modeloEl = document.getElementById("modelo");
+var apiKeyEl = document.getElementById("apiKey");
+var temaEl = document.getElementById("tema");
+var docEl = document.getElementById("documento");
+var conteoEl = document.getElementById("conteo");
+var archivoEl = document.getElementById("archivo");
+var modoEl = document.getElementById("modo");
+var resultadoEl = document.getElementById("resultado");
+var errorEl = document.getElementById("error");
+var error2El = document.getElementById("error2");
+var preguntaEl = document.getElementById("pregunta");
+
+var ultimoMensaje = "";   // texto plano/markdown del último resultado
+var historial = [];       // mensajes enviados al proveedor, para seguimiento
+
+function leerCfg() {
+  var cfg = { preset: "deepseek", baseUrl: PRESETS.deepseek.baseUrl, modelo: PRESETS.deepseek.modelo, apiKey: "" };
+  try {
+    var guardado = JSON.parse(localStorage.getItem(CFG_KEY) || "{}");
+    if (guardado && typeof guardado === "object") {
+      if (guardado.preset) cfg.preset = guardado.preset;
+      if (guardado.baseUrl != null) cfg.baseUrl = guardado.baseUrl;
+      if (guardado.modelo != null) cfg.modelo = guardado.modelo;
+      if (guardado.apiKey != null) cfg.apiKey = guardado.apiKey;
+    }
+  } catch (e) { /* localStorage no disponible o JSON roto */ }
+  return cfg;
+}
+
+function aplicarCfg(cfg) {
+  presetEl.value = PRESETS[cfg.preset] ? cfg.preset : "custom";
+  baseUrlEl.value = cfg.baseUrl || "";
+  modeloEl.value = cfg.modelo || "";
+  apiKeyEl.value = cfg.apiKey || "";
+}
+
+function guardarCfg() {
+  var cfg = {
+    preset: presetEl.value,
+    baseUrl: baseUrlEl.value.trim(),
+    modelo: modeloEl.value.trim(),
+    apiKey: apiKeyEl.value.trim()
+  };
+  try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) {}
+  return cfg;
+}
+
+function actualizarConteo() {
+  conteoEl.textContent = String(docEl.value.length);
+}
+
+presetEl.addEventListener("change", function () {
+  var p = PRESETS[presetEl.value];
+  if (p && presetEl.value !== "custom") {
+    baseUrlEl.value = p.baseUrl;
+    modeloEl.value = p.modelo;
+  }
+});
+
+// Si el usuario edita URL/modelo a mano, el preset pasa a Personalizado.
+[baseUrlEl, modeloEl].forEach(function (el) {
+  el.addEventListener("input", function () { presetEl.value = "custom"; });
+});
+
+document.getElementById("guardar").addEventListener("click", function () {
+  guardarCfg();
+  document.getElementById("guardado").textContent = "Configuración guardada en este navegador.";
+});
+
+docEl.addEventListener("input", actualizarConteo);
+
+archivoEl.addEventListener("change", function () {
+  var file = archivoEl.files && archivoEl.files[0];
+  if (!file) return;
+  var lector = new FileReader();
+  lector.onload = function () {
+    var texto = String(lector.result || "");
+    if (docEl.value) docEl.value += "\n\n";
+    docEl.value += texto;
+    actualizarConteo();
+  };
+  lector.onerror = function () { errorEl.textContent = "No se pudo leer el archivo."; };
+  lector.readAsText(file);
+});
+
+function construirMensajes() {
+  var tema = temaEl.value.trim();
+  var documento = docEl.value.trim();
+  var modo = modoEl.value;
+  var cabecera = tema ? ("Tema: " + tema + "\n\n") : "";
+  var cuerpo = cabecera + "Documento:\n" + documento;
+  var sistema = "";
+  var usuario = "";
+  if (modo === "entrevista") {
+    sistema = "Sos un guionista de radio en español. A partir del documento, escribí una entrevista entre tres personas: Anfitrión, Invitado y Experto. Respondé ÚNICAMENTE con un arreglo JSON válido, sin markdown ni texto extra, con objetos {\"speaker\": string, \"text\": string, \"emotion\": string}. speaker debe ser exactamente \"Anfitrión\", \"Invitado\" o \"Experto\"; emotion es una emoción breve (por ejemplo: curioso, entusiasmado, serio).";
+    usuario = cuerpo + "\n\nEscribí la entrevista en JSON.";
+  } else if (modo === "qa") {
+    sistema = "Sos un asistente de estudio en español. Respondé en markdown, en español, basándote solo en el documento.";
+    usuario = cuerpo + "\n\nArmá una lista de preguntas y respuestas clave sobre el documento, en formato markdown.";
+  } else if (modo === "estudio") {
+    sistema = "Sos un tutor de estudio en español. Respondé en markdown, en español, basándote solo en el documento.";
+    usuario = cuerpo + "\n\nExtraé las ideas clave y después una sección de preguntas de repaso con sus respuestas.";
+  } else {
+    sistema = "Sos un analista en español. Respondé en markdown, en español, basándote solo en el documento.";
+    usuario = cuerpo + "\n\nEscribí un resumen claro del documento en markdown.";
+  }
+  return [
+    { role: "system", content: sistema },
+    { role: "user", content: usuario }
+  ];
+}
+
+function extraerTexto(data) {
+  try {
+    var choices = data && data.choices;
+    if (choices && choices[0] && choices[0].message) {
+      return choices[0].message.content || "";
+    }
+  } catch (e) {}
+  return "";
+}
+
+function textoError(data, status) {
+  if (data && data.error) {
+    if (typeof data.error === "string") return data.error;
+    if (data.error.message) return data.error.message;
+    return JSON.stringify(data.error);
+  }
+  return "Error del proveedor (HTTP " + status + ").";
+}
+
+async function llamarProveedor(messages) {
+  var cfg = guardarCfg();
+  if (!cfg.baseUrl) throw new Error("Falta la URL base del proveedor.");
+  if (!cfg.modelo) throw new Error("Falta el modelo.");
+  var resp = await fetch("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      baseUrl: cfg.baseUrl,
+      apiKey: cfg.apiKey,
+      model: cfg.modelo,
+      messages: messages
+    })
+  });
+  var data = null;
+  try { data = await resp.json(); } catch (e) { data = null; }
+  if (!resp.ok) throw new Error(textoError(data, resp.status));
+  var texto = extraerTexto(data);
+  if (!texto) throw new Error("El proveedor devolvió una respuesta vacía.");
+  return texto;
+}
+
+function renderizarEntrevista(texto) {
+  var turnos = null;
+  try { turnos = JSON.parse(texto); } catch (e) { turnos = null; }
+  resultadoEl.textContent = "";
+  if (!Array.isArray(turnos)) {
+    resultadoEl.textContent = texto;
+    return;
+  }
+  turnos.forEach(function (turno) {
+    if (!turno || typeof turno !== "object") return;
+    var div = document.createElement("div");
+    div.className = "turno";
+    var quien = document.createElement("span");
+    quien.className = "quien";
+    quien.textContent = turno.speaker || "?";
+    div.appendChild(quien);
+    if (turno.emotion) {
+      var em = document.createElement("span");
+      em.className = "emocion";
+      em.textContent = " (" + turno.emotion + ")";
+      div.appendChild(em);
+    }
+    div.appendChild(document.createTextNode(": " + (turno.text || "")));
+    resultadoEl.appendChild(div);
+  });
+  if (!resultadoEl.childNodes.length) resultadoEl.textContent = texto;
+}
+
+function mostrarResultado(texto, modo) {
+  ultimoMensaje = texto;
+  if (modo === "entrevista") {
+    renderizarEntrevista(texto);
+  } else {
+    resultadoEl.textContent = texto;
+  }
+}
+
+document.getElementById("analizar").addEventListener("click", async function () {
+  var btn = this;
+  errorEl.textContent = "";
+  if (!docEl.value.trim()) {
+    errorEl.textContent = "Pegá un texto o cargá un archivo primero.";
+    return;
+  }
+  var messages = construirMensajes();
+  btn.disabled = true;
+  btn.textContent = "Analizando…";
+  try {
+    var texto = await llamarProveedor(messages);
+    historial = messages.concat([{ role: "assistant", content: texto }]);
+    mostrarResultado(texto, modoEl.value);
+  } catch (e) {
+    errorEl.textContent = e.message || String(e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Analizar";
+  }
+});
+
+document.getElementById("preguntar").addEventListener("click", async function () {
+  var btn = this;
+  error2El.textContent = "";
+  var pregunta = preguntaEl.value.trim();
+  if (!pregunta) return;
+  if (!historial.length) {
+    // Sin análisis previo: usar el documento actual como contexto.
+    if (!docEl.value.trim()) {
+      error2El.textContent = "Primero analizá un documento o pegá un texto.";
+      return;
+    }
+    historial = construirMensajes().slice(0, 1).concat([
+      { role: "user", content: "Documento:\n" + docEl.value.trim() }
+    ]);
+  }
+  var messages = historial.concat([{ role: "user", content: pregunta }]);
+  btn.disabled = true;
+  try {
+    var texto = await llamarProveedor(messages);
+    historial = messages.concat([{ role: "assistant", content: texto }]);
+    preguntaEl.value = "";
+    ultimoMensaje = (ultimoMensaje ? ultimoMensaje + "\n\n" : "") + "Pregunta: " + pregunta + "\n\n" + texto;
+    if (modoEl.value === "entrevista" && resultadoEl.querySelector(".turno")) {
+      resultadoEl.appendChild(document.createTextNode("\n\nPregunta: " + pregunta + "\n\n" + texto));
+    } else {
+      resultadoEl.textContent = ultimoMensaje;
+    }
+  } catch (e) {
+    error2El.textContent = e.message || String(e);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("descargar").addEventListener("click", function () {
+  var contenido = ultimoMensaje || resultadoEl.textContent || "";
+  if (!contenido.trim()) {
+    errorEl.textContent = "Todavía no hay un resultado para descargar.";
+    return;
+  }
+  var blob = new Blob([contenido], { type: "text/markdown;charset=utf-8" });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = "analisis-sofia.md";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+});
+
+aplicarCfg(leerCfg());
+actualizarConteo();
+</script>
+</body>
+</html>
