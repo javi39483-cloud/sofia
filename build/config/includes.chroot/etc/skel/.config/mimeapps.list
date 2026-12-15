@@ -6,3 +6,4 @@ image/png=org.kde.gwenview.desktop
 application/x-ms-dos-executable=sofia-wine-exe.desktop
 application/x-msi=sofia-wine-msi.desktop
 application/vnd.android.package-archive=sofia-apk.desktop
+application/x-android-bundle=sofia-apk.desktop

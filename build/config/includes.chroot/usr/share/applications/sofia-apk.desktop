@@ -8,5 +8,5 @@ Exec=/usr/local/bin/sofia-apk-install %u
 Icon=waydroid
 Terminal=false
 Categories=Utility;
-MimeType=application/vnd.android.package-archive;
+MimeType=application/vnd.android.package-archive;application/x-android-bundle;
 StartupNotify=true

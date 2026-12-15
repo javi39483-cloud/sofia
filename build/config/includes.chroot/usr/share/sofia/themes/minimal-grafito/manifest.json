@@ -1,0 +1,16 @@
+{
+  "id": "minimal-grafito",
+  "name_es": "Minimal Grafito",
+  "author": "SofIA",
+  "version": "1.0",
+  "description_es": "Grises quietos, iconos cuadrados y dock sólido.",
+  "wallpaper": "wallpaper.jpg",
+  "accentSeed": "#A8B3C7",
+  "iconShape": "square",
+  "iconTint": null,
+  "dockStyle": "solid",
+  "widgetOpacity": 1.0,
+  "shelfStops": ["#A8B3C7", "#6B7686", "#3E4654"],
+  "radiusScale": 0.95,
+  "fontScale": 1.0
+}

@@ -20,10 +20,16 @@ Item {
     property bool focused: false
     property string tier: "balanced"
     property bool tvMode: false
+    // Theme tokens (fusion themes): radiusScale scales card radii,
+    // iconRadiusFactor (squircle .27/circle .50/square .14 x scale)
+    // rounds the grid icon chip, accentRing replaces the focus ring.
+    property real radiusScale: 1.0
+    property real iconRadiusFactor: 0.27
+    property color accentRing: "#6AA6FF"
 
     readonly property bool isWide: variant === "wide"
     readonly property real focusScale: tier === "basic" ? 1.02 : 1.06
-    readonly property int cardRadius: isWide ? 20 : 20
+    readonly property int cardRadius: Math.round(20 * radiusScale)
 
     signal hovered
     signal activated
@@ -57,7 +63,7 @@ Item {
         radius: cardRoot.cardRadius
         visible: !cardRoot.isWide
         color: cardRoot.focused ? "#2A3B66" : "#1F2739"
-        border.color: cardRoot.focused ? "#6AA6FF" : "#2B364E"
+        border.color: cardRoot.focused ? cardRoot.accentRing : "#2B364E"
         border.width: cardRoot.focused ? 2 : 1
     }
 
@@ -73,7 +79,7 @@ Item {
         visible: cardRoot.isWide
         clip: true
         color: cardRoot.accentBot
-        border.color: cardRoot.focused ? "#6AA6FF" : "#33FFFFFF"
+        border.color: cardRoot.focused ? cardRoot.accentRing : "#33FFFFFF"
         border.width: cardRoot.focused ? 2 : 1
         gradient: cardRoot.tier === "basic" ? null : wideGradient
 
@@ -158,7 +164,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             width: cardRoot.tvMode ? 72 : 64
             height: cardRoot.tvMode ? 72 : 64
-            radius: 18
+            radius: (cardRoot.tvMode ? 72 : 64) * cardRoot.iconRadiusFactor
             color: "#24365E"
 
             Image {

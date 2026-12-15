@@ -1,0 +1,16 @@
+{
+  "id": "amanecer-sofia",
+  "name_es": "Amanecer SofIA",
+  "author": "SofIA",
+  "version": "1.0",
+  "description_es": "Azul a violeta de la marca, el de siempre.",
+  "wallpaper": "wallpaper.jpg",
+  "accentSeed": "#388CF8",
+  "iconShape": "squircle",
+  "iconTint": null,
+  "dockStyle": "glass",
+  "widgetOpacity": 0.88,
+  "shelfStops": ["#388CF8", "#7A3FF2", "#FF5F9E"],
+  "radiusScale": 1.0,
+  "fontScale": 1.0
+}

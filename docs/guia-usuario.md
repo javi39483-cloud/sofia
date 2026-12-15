@@ -126,7 +126,8 @@ Apps incluidas que podés abrir desde el dock o buscándolas:
 ## 5. La IA de SofIA (panel)
 
 Abrí el panel de IA con el botón **IA** del dock (o el icono SofIA del
-escritorio). El flujo es siempre **proponer → revisar → aplicar**:
+escritorio). También podés buscar «IA de SofIA» en el menú de apps:
+abre la Shell directo en este panel. El flujo es siempre **proponer → revisar → aplicar**:
 
 1. Escribí tu pedido en el campo de texto, por ejemplo:
    *“pon la carpeta Descargas en verde”* o *“creá un archivo notas.txt con …”*.
@@ -237,6 +238,16 @@ con clic derecho → **Abrir con** → “Android (Waydroid)”.
 - **Instalá `.apk` solo de fuentes oficiales o confiables** (por
   ejemplo, F-Droid): un `.apk` ejecuta código de Android completo
   dentro del contenedor.
+- **Bundles `.apks`/`.apkm`/`.xapk`:** doble clic igual; se
+  instalan la base y los splits juntos. Si un bundle no trae
+  `base.apk`, SofIA lo rechaza con un mensaje honesto.
+- **Asistente inicial de Android (una sola vez):** al primer inicio
+  dentro del contenedor puede aparecer el asistente de configuración
+  de Android. Se pasa con **Start → Skip (copiar datos) → Set up as
+  new → Skip (actualizaciones) → No thanks (pantalla de bloqueo) →
+  Skip → See all apps**. No pide cuenta de Google (las imágenes
+  vanilla no traen servicios de Google): todos los pasos de cuenta
+  se saltan.
 - Al terminar, la app aparece en el menú de aplicaciones (sección
   Waydroid) y se abre sola la primera vez. Si una app solo trae
   código para ARM (muchas apps en PCs x86_64), puede no ejecutar:
@@ -253,6 +264,25 @@ con clic derecho → **Abrir con** → “Android (Waydroid)”.
 - Apagar Waydroid: menú de aplicaciones → Waydroid, o en terminal
   `waydroid session stop`. Comando útil: `waydroid app list` muestra
   lo instalado.
+- A diferencia de WSA-Next, SofIA no incluye Play Store; usa
+  F-Droid o tus APKs.
+- **Perfiles de teclado para juegos (futuro):** editor tipo
+  Ctrl+Shift+K guardado por app en
+  `~/.local/share/sofia/keymaps/<pkg>.json` — diseño pendiente
+  (no está en v1).
+
+## 9c. Echo sin Alexa (opcional): tu Echo como satélite de voz local
+
+Genesis trae las herramientas para convertir un Echo compatible en un satélite de voz de **Home Assistant** (proyecto abierto `echo-dot-assist`, MIT): le quitás Alexa/Amazon y le ponés tu asistente (Claude o ChatGPT) a través de tu Home Assistant, con los micrófonos y la palabra de activación del propio Echo.
+
+- Abrí **«Preparar Echo (sin Alexa)»** en el grid de apps (o corré `sofia-echo-prep` en una terminal). La primera vez descarga el proyecto oficial y ejecuta su instalador guiado, que te va diciendo cuándo enchufar el cable.
+- Necesitás: un Echo de los modelos compatibles (Dot 2.ª/3.ª, Echo 2.ª, Show 5/8, Input; el Dot 3 debe ser el modelo D9N29T con firmware 6574.1), **Home Assistant 2026.8 o posterior** corriendo en tu casa con un asistente de voz creado, y paciencia: el desbloqueo de cada modelo se hace a mano siguiendo su hilo (el instalador te lleva).
+- **Aviso serio:** el desbloqueo borra el Echo y, si sale mal, puede dejarlo inservible. No lo configures con la app de Alexa ni lo conectes a tu wifi antes (si se actualiza, puede que ya no se pueda desbloquear). Leé la guía del proyecto antes de empezar.
+- Genesis no incluye Home Assistant ni ninguna clave: tu asistente (Claude/ChatGPT) se configura en tu Home Assistant, con tu cuenta.
+
+> Nota de roadmap: el explorador rápido **rustyfiles** todavía no tiene versión para Linux (su puerto está en desarrollo). Cuando upstream publique build para Linux, se integra como app de Archivos.
+>
+> Referencia (no instalada): la plantilla `Donohue/alexa` (2016) es un tutorial «Hello World» para crear skills propias de Alexa en AWS Lambda — sirve como ejemplo si algún día querés un skill tuyo en la nube de Amazon, pero no es un asistente para correr adentro de Genesis, y va contra la ruta local de este apartado (sin Amazon).
 
 ## 10. Límites honestos de v1
 

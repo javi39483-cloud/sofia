@@ -5865,3 +5865,1028 @@ genesis-pre-tvos4.iso = attempt7 bb1c5fe7..., genesis-pre-wine2.iso intacto.
 Desviacion declarada: la consigna permitia 1 retry de cache; los intentos
 extra fueron errores propios de staging (lista de paquetes, foco, autostart)
 corregidos hasta dejar el producto probado por piezas en cada boot.
+
+## APK fix zygote (2026-12-12, ronda de corrección)
+
+**Gate:** tvOS attempt7 completó (build-tvos2.log "Build completed
+successfully", ISO genesis.iso sha
+bb1c5fe79e8acec49d6e28da49c8cc2262f174d4be0af4f04d5ad86b509f9b64
+≠ 3ccac6d1… de la ronda APK). Anchored vacío ≥5 min verificado
+en dos ventanas (20:47 y 22:12). Tras eso, una QEMU ajena
+(sofia-user-persist.img, PID 248) ocupó la máquina de forma
+continua 22:18→23:24+ y tres boots de diagnóstico murieron por
+contención/OOM del host WSL (vmmem ≈4 GB: guest 8192 y 6144 MB
+OOM-killed con QEMU ajeno concurrente; 4096 MB cae en ENOSPC de
+init, ver abajo). Poll total >120 min => cierre BLOCKED-WAITING
+con evidencia parcial; sin rebuild en esta ronda.
+
+**Diagnóstico en vivo (boots 1-3, -cpu host, slirp, std VGA,
+persistencia propia fresca 4 GB vía make-persistence.sh):**
+
+- Pristine: sin /dev/binder* ni /sys/module/binder_linux (módulo
+  carga on-demand); binder anbox-* aparecen al arrancar sesión
+  con `devices=anbox-binder,anbox-vndbinder,anbox-hwbinder`,
+  permisos 666 tras setup. Binder IPC funciona (ronda anterior:
+  transacciones + death notifications + system_server levantó).
+- Init foreground OK a 6144 MB (system 847 MB zip -> 1.8 GB img,
+  vendor 190 MB, ~25 MB/s): waydroid.cfg con
+  binder=anbox-binder…, sección [properties] vacía; mecanismo
+  memfd ya integrado en waydroid (lxc.py:263
+  `sys.use_memfd=true` si falta /dev/ashmem) — fix (b) ya venía
+  resuelto por upstream, no requiere bake.
+- **Causa raíz de init ENOSPC (nueva, boot a 4096 MB):**
+  `ERROR: [Errno 28] No space left on device` extrayendo a
+  /var/lib/waydroid/images: overlay tmpfs = 2.0 GB (mitad de RAM)
+  al 100% (zip cache 809 MB + system.img parcial 904 MB).
+  Fix bake-apto aplicado en fuente (sin rebuild esta ronda):
+  guarda de espacio en sofia-apk-install — si /var/lib/waydroid
+  <4 GB libres y $HOME >5 GB, init con
+  `-i $HOME/waydroid/images` (persistencia = disco real).
+- Sesión: sofia-waydroid-start llega a RUNNING (poll_0 ronda
+  anterior: Session RUNNING, Container RUNNING, display
+  wayland-sofia; weston desktop-shell.so carga OK sin el flag
+  --shell). lxc config: `lxc.mount.auto = cgroup:ro sys:ro proc`
+  (default waydroid; warnings cgroup ro en init de Android son
+  ruido conocido, no la muerte de zygote).
+- Logcat de los primeros 2 min NO capturado: `waydroid logcat`
+  sale rc=1 si se lanza antes de que el contenedor esté RUNNING
+  (en boot2 murió en 2 s); el loop de reintentos quedó listo en
+  apkfix-harness.py para la próxima ventana. Sin logcat no hay
+  causa raíz verbatim de la muerte de zygote: NO se declara
+  fix de zygote.
+
+**Fixes a–d intentados:** (a) binder: nombres anbox-* ya son los
+que waydroid crea/usó; probar devices="binder,hwbinder,vndbinder"
+queda pendiente para cuando haya ventana (sin evidencia de que
+sea la causa: system_server llegó a levantar con anbox-*);
+(b) memfd: ya resuelto upstream (ver arriba); (c) SELinux:
+sin mecanismo en el source de waydroid 1.6.3 (grep en guest:
+único hit lxc.py:263; sin androidboot.selinux en tools/) —
+requeriría tocar la config LXC/cmdline a mano, no probado;
+(d) GPU: weston pixman/virtio-gl no probado (OOM antes).
+
+**Deudas chicas del mandato (fuente lista, sin rebuild):**
+
+- GRUB: `title-text = ""` agregado al bloque boot_menu en
+  theme.txt (el texto chico "SofIA" sobre el wordmark es el
+  título del boot_menu; el splash.png en sí solo trae logo +
+  wordmark grande, verificado extrayéndolo de la ISO). Nudge
+  condicional aplicado: wordmark -10 px (y 171->161 en
+  splash.svg + gap 14->4 en gen_access_logo.py ×2) para que las
+  letras terminen sobre la zona del menú (top 52% = y249.6).
+  Verificación visual pendiente del próximo rebuild/boot.
+- Skills: policy skill.use `deny *` -> `allow *` en
+  /etc/opencode/opencode.jsonc (sofia-* allow se mantiene;
+  plugin.use/subagent/task/webfetch/bash/edit y denies
+  .env/.ssh/.gnupg intactos). Razonamiento: las skills son
+  instrucciones de texto; los agentes residentes no tienen
+  shell/edit y toda op pasa por el puente validado, así que una
+  skill exportada no puede ejecutar código extra. Prueba en
+  guest (skill probe bajo ~/.config/opencode/skills/) pendiente
+  de ventana sin QEMU ajeno.
+
+**Decisión bake/no-bake:** sin causa raíz de zygote aislada NO
+hay rebuild (spec de la ronda). Cambios en árbol listos para el
+próximo build: guarda ENOSPC en sofia-apk-install, GRUB
+title-text + nudge, skills allow. ISO vigente en árbol:
+genesis.iso f2059e85… (build tvOS posterior, sha256sum al
+cierre) — contiene helpers de la ronda anterior (59743a0b…/
+ba286452…), NO estos fixes de fuente.
+
+## Hogar fusión + multitemas (implementado, build HELD)
+
+Fecha: 13 de diciembre de 2026. Pedido: implementar DESIGN.md de
+`design/sofia-home-fusion/` (§12 decisión al ingresar, tabla de
+rasgos, migración `tvHome -> {homeMode,theme,welcomeSeen}`, mapa
+QML y lista de puentes) + prototipo, sobre la Shell tvOS de HEAD
+`d64bbb4`. **BUILD HELD por orden del usuario** («no compiles nada
+hasta tener listo ambas cosas»): esta ronda es solo código en
+árbol + verify de host. El rebuild va junto con el fix de APK en
+la ronda combinada que libere el orquestador. Sin commit/push.
+Sin `lb build`/build-iso/QEMU en esta ronda (ventana VM ajena del
+agente APK: el único `qemu-system-x86_64` visible en el host es su
+boot `apkfixboot`, no de esta sesión; `pgrep -af` anclado al cierre
+sin procesos `lb` propios).
+
+### Archivos (sin commitear)
+
+Nuevos en `usr/share/sofia/shell/`: `InicioPage.qml` (At-a-Glance
+con slot «Clima: sin datos», píldora viva honesta «Sin
+reproducción · abrí Música», widgets Música/Almacenamiento con
+barra/En ejecución desde `homeStorageText`+`runningWindows`,
+grilla squircle paginada 12/página con puntos/flechas/drag,
+Biblioteca por clusters, vista Temas, píldora de búsqueda blanca
+sobre el dock que enfoca el campo compartido de TopBar y filtra
+Inicio+Aplicaciones vía `root.filtered`, chip «Preguntale a
+SofIA»), `SquircleTile.qml` (radio por `theme.iconShape` factor,
+punto de ejecución, anillo+escala+negrita, hundido 0.95),
+`HomeDock.qml` (fijadas Archivos/Firefox/Notas/Música/Fotos
+resueltas del modelo + Panel + Modo TV + Grande, punto por
+ventana real vía Ejecución, click abre o activa la ventana),
+`ControlCenter.qml` (tiles WiFi/Sonido reales por
+`toggleWifi/toggleMute`, Brillo deshabilitado honesto sin bridge,
+Modo TV/SofIA/Tema reales, fila «Pantalla principal y tema»),
+`AppLibraryView.qml` (clusters deterministas por
+categorías/id/nombre del modelo), `ThemeCard.qml` (franja
+`shelfStops`, muestras de forma, Aplicado/Vista previa),
+`WelcomeChooser.qml` (2 pasos: modo -> tema con preview en vivo;
+Esc paso2->paso1, reapertura cancela sin guardar, primera vez sin
+salida por Esc).
+Modificados: `main.qml` (pestaña Inicio PRIMERA en segmented de
+7: Inicio|Aplicaciones|Escritorio|Panel rápido|SofIA|Ejecución|
+Acerca de, Alt+1..7 remapeado, footer Alt+1-7 + C; foco/Esc/`/`
+enrutados a Inicio/bienvenida; timer de ventanas y storage
+también en Inicio; fila «Pantalla principal y tema» + selector
+3-vías en Panel rápido; tokens de tema consumidos en TopBar/
+ShelfRow/FocusCard), `main.cpp` (puente abajo), `TopBar.qml`
+(botón Panel solo en Inicio + `accentColor` del tema),
+`ShelfRow.qml`/`FocusCard.qml` (`radiusScale`,
+`iconRadiusFactor`, anillo de foco por acento del tema, radios
+por factor),
+`usr/local/bin/sofia-tv-home` (dispatch por `homeMode`:
+tv->`--tv-home`, fusion->`--fusion-home`, classic->no lanza, sin
+decidir->ventana bienvenida; fallback legacy tvHome por grep si
+python3 falla), `etc/skel/.config/sofia/shell.json` (`{}`: sin
+defecto, instalación nueva ve la bienvenida),
+`hooks/normal/0997-sofia-shell.hook.chroot` (exige los QML
+nuevos + `sofia_theme.py` + manifest por pack de tema y valida el
+default con el helper),
+`usr/share/sofia/tools/sofia_theme.py` (nuevo CLI
+list/validate/apply/derive-accent/create/export/import: esquema
+estricto SS11.1, guarda zip-slip + symlink + allowlist sin
+ejecutables, topes 8MB/25MB, snapshot `shell.json.bak-<epoch>` al
+aplicar, create determinista por keywords para el camino IA),
+`usr/share/sofia/themes/<id>/` (6 temas integrados
+amanecer-sofia [defecto], oceano-profundo, bosque-sereno,
+noche-estrellada, caramelo, minimal-grafito: `manifest.json` +
+`wallpaper.jpg`), `build/tools/make_theme_wallpapers.py`
+(generador PIL determinista, familia gen_access_logo;
+wallpapers 1920x1080 ~23-26KB c/u), `etc/opencode/skills/
+sofia-build-app/SKILL.md` + `usr/share/sofia/sdk/recipe.md`
+(receta «crear un tema» vía ops existentes make_wallpaper +
+write_file del manifest; el tema aparece en galería en vista
+previa y no se aplica solo; sin agente nuevo).
+
+### Modelo de preferencias y migración
+
+`~/.config/sofia/shell.json` conviven sin pisar claves:
+`{"homeMode":"tv|fusion|classic","theme":"<id>",
+"welcomeSeen":bool,"accent":"#RRGGBB","tvHome":bool legada}`.
+Puente C++: propiedades `homeMode` ("" = sin decidir), `theme`,
+`welcomeSeen`, `requestedHomeMode` + `setHomeModePref`,
+`setThemePref`, `applyWelcomePrefs(mode,theme)` atómico (snapshot
+timestamp previo + una escritura con las 3 claves + acento),
+`getThemeTokens()`/`getThemeTokensFor(id)`/`listThemes()` (packs
+validados liviano en C++; id guardado desconocido/roto -> tokens
+del default con `fallback:true`, nunca pantalla rota).
+`setTvHomePref` queda como compat: delega en
+`setHomeModePref(tv|classic)` y la clave legada deja de escribirse.
+Migración SS5/SS12.1 en el constructor (`loadHomePrefs`):
+
+| Estado previo | Resultado |
+|---|---|
+| `homeMode` válido | se respeta tal cual |
+| `tvHome:true` sin homeMode | `homeMode=tv`, `theme=amanecer-sofia`, `welcomeSeen=true` sintética, persistido con snapshot (ya decidió con el toggle viejo: nunca se muestra bienvenida) |
+| `tvHome:false` sin homeMode | ídem con `classic` |
+| sin claves (nueva) | `homeMode=""`, solo lectura: NO se escribe nada; bienvenida completa al primer ingreso |
+| homeMode puesto sin welcomeSeen | bienvenida solo paso 2 (tema), una vez |
+
+Arranque (SS12.5): flag explícito gana (`--tv-home`/`--fusion-home`
+pantalla completa en su superficie vía timer existente;
+`--classic-home` sale sin ventana en el host antes de cargar QML;
+flag que contradice el `homeMode` guardado también sale rc=0). El
+lanzamiento manual siempre abre en ventana. Al terminar la
+bienvenida: tv->fullscreen Aplicaciones, fusion->fullscreen
+Inicio, classic->`Qt.quit()` una vez (reveal del escritorio).
+Reapertura desde Panel rápido «Pantalla principal y tema» →
+«Elegir de nuevo» (y desde el Panel de control), con
+modo/tema actuales preseleccionados; Esc cancela sin guardar y
+restaura los tokens aplicados.
+Nivel gráfico (SS8): Básica = fondo degradado sin imagen,
+superficies sólidas `#1F2739`, sin halo/sombra/escala de foco
+1.04; Equilibrada = wallpaper + veladura, scrims estáticos
+(widgetOpacity del tema); Alta = + halo de acento solo en el tile
+enfocado y sombra única del dock. Ningún item de blur/shader se
+instancia en ningún tier (regla de costo: a lo sumo un rect de
+sombra por superficie flotante).
+
+### Host verify (verbatim, sin boot)
+
+WSL Debian root, solo lint/compilación/probes offscreen:
+
+- `qmllint`: silencioso (salida vacía, rc=0) en los 12 QML del
+  shell (AmbientGlow, AppLibraryView, ControlCenter, FocusCard,
+  HomeDock, InicioPage, main, ShelfRow, SquircleTile, ThemeCard,
+  TopBar, WelcomeChooser). `qmlcachegen`: rc=0 en los 12.
+- C++ host: `MOC_OK` / `SYNTAX_OK` / `LINK_OK` (g++ -fsyntax-only
+  y link completo contra Qt5 del host WSL).
+- Probe offscreen con bridge stub (6 casos, `PROBE_STATE`):
+  `unset-balanced: welcomeVisible=true welcomeFirstRun=true
+  homeModePref=""`; `unset-basic` idem con `tier=basic`;
+  `migrated-tv: welcomeVisible=false homeModePref=tv
+  welcomeSeenPref=true`; `fusion-requested (high):
+  welcomeVisible=false page=inicio tvMode=true homeModePref=
+  fusion`; `themeonly-fusion: welcomeVisible=true
+  welcomeFirstRun=false homeModePref=fusion`; `classic-pref:
+  welcomeVisible=false page=apps tvMode=false`. (Warning único
+  restante en host: wallpaper de Escritorio inexistente en WSL,
+  artefacto del host sin los archivos del guest.)
+- Binario real del host (mismo `main.cpp`) con HOME temporal:
+  legacy `{"tvHome": true}` -> archivo migrado
+  `{"homeMode":"tv","theme":"amanecer-sofia","tvHome":true,
+  "welcomeSeen":true}` + `shell.json.bak-<epoch>`;
+  legacy false + `--tv-home` -> rc=0 inmediato con migración a
+  `classic`; `{}` sin decidir -> el archivo queda `{}` (solo
+  lectura) y la app corre (rc=124 por timeout del probe);
+  `--classic-home` -> rc=0; `--fusion-home` con homeMode
+  `classic` guardado -> rc=0 (gate de contradicción).
+- Wrapper `sofia-tv-home` con `sofia-shell` falso en PATH:
+  `tv->--tv-home`, `fusion->--fusion-home`, `classic->(sin
+  lanzar, rc=0)`, `{}->` sin flags (ventana bienvenida),
+  `legacy true->--tv-home`, `legacy false->(sin lanzar)`.
+- `sofia_theme.py` (tests con dirs temp por env): `validate`
+  OK en los 6 integrados; manifiesto malo rechazado con errores
+  por campo (rc=1); `derive-accent` sobre wallpaper océano ->
+  `{"ok":true,"accent":"#0060A0"}`; `apply oceano-profundo`
+  escribe `theme`+`accent` conservando `homeMode` y deja
+  snapshot; `export`+`import` roundtrip OK; zip con entrada
+  `../evil.txt` rechazado («entrada zip-slip (..)», rc=1, nada
+  instalado ni escapado); zip con `run.sh` rechazado por
+  allowlist (rc=1); `create --from-prompt "crea un tema oceano
+  oscuro con iconos redondos"` crea `oceano-oscuro` válido con
+  `applied:false` y NO toca el pref; `apply` de id inexistente
+  rc=1 honesto. (Un bug real cazado por estos tests: los
+  errores de seguridad del generador de entradas zip no llegaban
+  al caller y el zip-slip se instalaba; corregido y re-verificado
+  en verde.)
+- Naming: 0 literales redundantes en líneas agregadas del diff
+  (patrón marca redundante) y 0 «Genesis» en los archivos
+  nuevos embarcados. Strings intactas en `main.qml`: SofIA,
+  Ejecución, Escritorio, Panel rápido, Alt+7 presentes.
+  Conteo de apps sin cambio: `apps.json` no vive en el árbol
+  (se genera en build) y `build/tools/generate_apps_model.py`
+  no fue tocado (sigue en 31 según la ronda tvOS).
+
+### Checklist READY-TO-BAKE (ronda combinada con APK)
+
+Build: liberar el hold recién con ambas cosas; hook 0997 debe
+pasar sus checks nuevos (QML nuevos + temas + validación del
+default) sin tocar los fixes APK sin commitear (theme.txt de
+GRUB, splash.svg, opencode.jsonc, helpers apk: siguen intactos
+en el diff de esta ronda). Postcheck del shell: binario + los 7
+QML/tokens presentes en imagen, `sofia_theme.py list` devuelve
+los 6 integrados dentro del guest.
+Boot-verify diferido (esta ronda no booteó): (1) instalación
+nueva/shell.json `{}`: aparece bienvenida paso 1 con foco en
+Hogar; elegir fusion+Océano -> entra fullscreen Inicio con
+iconos redondos/dock sólido; Esc baja a ventana y el escritorio
+queda debajo; reinicio sigue en fusion sin bienvenida.
+(2) homeMode tv y classic en 3 reinicios: TV fullscreen /
+sin Shell al entrar, escritorio clásico manda. (3) Upgrade con
+`tvHome:true` viejo: migra en silencio a tv, sin bienvenida.
+(4) Cambio de tema en vivo desde Temas y desde Panel rápido:
+aplica acento/forma/fondo en Inicio + estantería/foco TV
+(TopBar/ShelfRow/FocusCard) + wallpaper Plasma, con
+snapshot en `~/.config/sofia/shell.json.bak-*`. (5) Panel de
+control (botón y tecla C): WiFi/Sonido alternan de verdad;
+Brillo se lee «No disponible»; Modo TV/SofIA/Tema navegan.
+(6) Dock: punto blanco solo en apps con ventana real; click en
+app abierta la activa, cerrada la lanza. (7) Tier basic forzado
+(`SOFIA_PERF_TIER=basic`): sin imagen de fondo, superficies
+planas, foco anillo+negrita. (8) Regresión IA: página SofIA
+propone/aplica/deshace igual que hoy, pestañas
+Aplicaciones/Escritorio/Ejecución intactas, Alt+1..7 en el
+orden nuevo, y crear un tema por pedido natural («creá un tema
+océano oscuro con iconos redondos») deja el pack en la galería
+en vista previa sin aplicarlo. Capturas a revisar: bienvenida
+pasos 1-2, Inicio Alta/Básica, Panel abierto, Biblioteca, Temas
+con Océano aplicado.
+
+## APK fix zygote — resolución (2026-12-12)
+
+**BUILD-HELD-BY-USER-ORDER:** por orden del usuario ("no compiles
+nada hasta tener listo ambas cosas") esta ronda NO hizo ningún
+build de ISO. Todo quedó listo en fuente para el build combinado
+que lance el orquestador (con la implementación Home+multitemas+
+welcome-choice). ISO vigente en árbol al cierre:
+genesis.iso f2059e85… (build tvOS attempt8, no contiene los
+fixes de fuente de esta ronda salvo los ya commiteados en
+255b86d: waydroid.cfg + weston sin --shell).
+
+**Causa raíz del crash-loop de zygote (verificada en vivo):**
+presión de RAM/tmpfs en la VM, no binder ni SELinux ni GPU.
+Evidencia: con guest 5120 MB, imágenes en disco de persistencia
+(virtio) y máquina sin QEMU concurrente, Android arranca limpio
+de una: `sys.boot_completed=1`, `sys.use_memfd=true`, zygote
+forkeando apps (`Forked child process`, `Displayed
+org.fossify.notes/.activities.MainActivity: +690ms`), sin
+FATAL/AndroidRuntime en logcat. Los warnings
+`createProcessGroup failed, kernel missing CONFIG_CGROUP_CPUACCT?`
+y cgroup ro son ruido no fatal (config default
+`lxc.mount.auto = cgroup:ro` de waydroid). Los boots que
+crash-loopeaban corrían a 6144 MB con imágenes+cache+datos sobre
+overlay tmpfs de ~3 GB bajo contención/OOM del host WSL
+(vmmem ≈4-8 GB variables); a 4096 MB el tmpfs de 2.0 GB ni
+siquiera deja terminar init (`[Errno 28] No space left on
+device` — ese ENOSPC sí es raíz directa y quedó cubierto abajo).
+
+**Fixes a–d, resultados en vivo:**
+- (a) Binder: SIN CAMBIO. Los nodos legacy
+  `anbox-binder,anbox-vndbinder,anbox-hwbinder`
+  (`/sys/module/binder_linux/parameters/devices` =
+  `anbox-binder,anbox-vndbinder,anbox-hwbinder`, perms 666 tras
+  setup) son exactamente los que waydroid crea y usa
+  (cfg `binder = anbox-binder…`); binderfs no hace falta.
+- (b) Memfd: ya resuelto upstream (`lxc.py:263`
+  `sys.use_memfd=true` sin /dev/ashmem; verificado
+  `getprop sys.use_memfd = true` en guest).
+- (c) SELinux: SIN MECANISMO en waydroid 1.6.3 (grep en guest:
+  único hit lxc.py:263) y sin denials en logcat — no aplica.
+- (d) GPU/dispay: SIN CAMBIO. weston GL (llvmpipe) + nested X11
+  alcanza; la ventana de la app se ve y renderiza (frames
+  OpenGLRenderer en logcat). pixman/virgl no hicieron falta.
+
+**Verificación en vivo (boot único, -m 5120 -cpu host, slirp,
+persistencia fresca propia 8 GB vía make-persistence.sh):**
+init oficial con guarda ENOSPC (`FX_INITARGS=-i
+/home/user/waydroid/images`, init_rc=0, imágenes en
+~/waydroid/images) -> sesión RUNNING (weston anidado) ->
+`sys.boot_completed=1` -> install Fossify Notes 1.7.0
+(org.fossify.notes_13.apk, sha256 5a56e0e3… verificado en
+guest; el primer intento del helper fue rechazado honestamente
+por conteo de app-list sin crecer y el reintento sí instaló:
+`Package org.fossify.notes does not have legacy storage` en
+logcat) -> `waydroid app list` final muestra `Name: Notes /
+packageName: org.fossify.notes` -> launch: ventana Fossify
+visible al frente en weston (`apkfix-launched.png`: "Notas"
+vacía con botón +). El asistente OOBE de Android aparece en el
+primer arranque del contenedor (flujo Start→Skip→Set up as
+new→Skip→No thanks→Finish verificado por clicks; documentado
+en la guía §9b). Capturas: apkfix-launched.png (Notes),
+apkfix-b6-wizard*.png (OOBE), apkfix-results.txt /
+apkfix-inject-results.txt (quotes).
+
+**READY-TO-BAKE (fuente en árbol, sin commitear salvo 255b86d
+previo; el build combinado debe incluir):**
+
+1. sofia-apk-install: guarda ENOSPC de init (`-i
+   $HOME/waydroid/images` si /var/lib <4 GB y $HOME >5 GB)
+   + fixes previos (waydroid.cfg, ya en 255b86d).
+2. GRUB: `title-text = ""` en boot_menu (theme.txt) + wordmark
+   −10 px (splash.svg y=161 ×2 copias; gen_access_logo.py gap
+   14→4 ×2). Verificar en captura GRUB del build combinado que
+   no haya texto chico solapado ni highlight tocando el
+   wordmark.
+3. Skills: `skill.use` allow * en /etc/opencode/opencode.jsonc
+   (resto de denies intactos). Pendiente prueba en guest con
+   skill probe (requiere boot; el mecanismo es el mismo array
+   policies ya en uso por sofia-*).
+4. Guía §9b: nota del asistente OOBE (docs, no va en ISO).
+
+**Deuda restante:** re-verificar en el build combinado
+(postcheck en-ISO de helpers/policy/theme + captura GRUB +
+boot limpio init->install->list->launch con la ISO final);
+primer arranque en hardware real (la evidencia QEMU es con
+5120 MB y persistencia virtio; en disco instalado el overlay
+no es tmpfs y la guarda ENOSPC no debería disparar).
+
+## Compilación combinada (2026-12-13)
+
+**Pre-state audit:** HEAD d64bbb4; 19 tracked modificados
+(git diff --name-only: SESSION.md, GRUB theme.txt, splash.svg,
+hook 0997, opencode.jsonc, sofia-build-app SKILL, skel shell.json,
+sofia-apk-install, sofia-tv-home, recipe.md, FocusCard/ShelfRow/
+TopBar/main.cpp/main.qml, gen_access_logo.py ×2, grub-splash-access,
+guia-usuario.md); nuevos QML/temas presentes (InicioPage,
+WelcomeChooser, ThemeCard, HomeDock, ControlCenter, AppLibraryView,
+SquircleTile, sofia_theme.py en tools/, 6 packs en themes/).
+START genesis.iso f2059e85… verificado; backup
+genesis-pre-combined.iso (sha idéntico). pgrep anclado vacío
+antes del build. Nada de las listas READY-TO-BAKE faltaba.
+
+**Build intento 1 (único):** GENESIS_BUILD_IN_EXT4=1
+./build-iso.sh | tee build-combined.log, rc=0, sin reintento.
+Hook 0997 OK (6 theme packs + validación default + sofia-shell
+Qt5). ISO nueva: 1523744768 bytes,
+sha256 f74b51eae26eebefb8308d9103561dfbe5c1edf7b6e053d6934ee0a55036c34b.
+Limpieza /root/genesis-build.*: 3 leftovers viejos (~18.5 GB)
+borrados antes del build y workdir propio removido por el script;
+C: libre 28 GB (antes) → 39 GB (después, df /mnt/c).
+
+**Postcheck intento 1 (en-ISO vs árbol):** MATCH en main.qml,
+main.cpp, InicioPage, WelcomeChooser, ThemeCard, HomeDock,
+ControlCenter, AppLibraryView, SquircleTile, ShelfRow, FocusCard,
+TopBar, sofia_theme.py, sofia-apk-install, sofia-tv-home,
+opencode.jsonc, mimeapps.list y los 12 archivos de temas
+(manifest+wallpaper ×6). binario sofia-shell presente (288K).
+ENOSPC guard en sofia-apk-install:99-110 ✓. skill.use allow *:
+opencode.jsonc:15-16 ✓. theme.txt ISO: title-text "" (global y
+boot_menu, hash idéntico al árbol) ✓. mimeapps wine+apk ✓.
+Marcadores tvOS: ShelfRow/FocusCard presentes, "Ejecuci" ×12 ✓.
+Naming "SofIA IA" shipped = 0 ✓. apps.json count=34 len=34
+(idéntico sha a la ISO previa; el "31" esperado no coincide —
+sin cambio respecto del build anterior, no regresión combinada).
+
+**Boot-verify intento 1 (veredictos VISIBLY):**
+- A Welcome: PASS parcial. Autostart con pref {} NO bypassa la
+  bienvenida (wrapper undecided → ventana; combined-welcome.png
+  tarjetas Modo TV/Hogar/Clásico, Hogar preseleccionado). Enter →
+  paso tema, Right×5 → Océano Profundo (combined-welcome-oceano.png),
+  Enter → fullscreen Inicio (combined-fusion-home.png: At-a-Glance,
+  search pill, dock frosted) pero la grilla squircle se ve
+  RECORTADA en slivers (tiles invisibles aunque clicables: un
+  click en la zona lanzó YouTube) en fullscreen y en ventana —
+  defecto de layout de InicioPage a 1280×800, registrado.
+  Esc → ventana sobre el escritorio clásico ✓.
+  Pref serial: {"homeMode":"fusion","theme":"oceano-profundo",
+  "welcomeSeen":true} + shell.json.bak-* ✓.
+- B Reboot: PASS tras sync (boot3c: directo a fullscreen fusion
+  Océano, sin bienvenida, combined-reboot-fusion.png + pref serial
+  oceano). Sin sync el primer reboot mostró shell.json truncado
+  a 0 bytes y la bienvenida otra vez (kill abrupto de QEMU tras
+  write del bridge sin flush; con `sync` serial previo persiste).
+  Tema Bosque en vivo desde Temas (pill → Right → Enter):
+  combined-theme-bosque.png (acento verde #2DBE8A, card Aplicada,
+  shell.json.bak nuevo de 85 B = snapshot Océano) ✓.
+- C Control Center: apertura PASS (combined-controlcenter.png:
+  WiFi/Sonido/Brillo honestos, Modo TV/SofIA/Tema). Sonido: VM sin
+  sink de hardware; null-sink cargado pero set-default-sink
+  "No soportado" (PipeWire) y clicks en tiles CC cerraron el CC
+  sin toggle → pactl get-sink-mute @DEFAULT_SINK@ sigue "No existe
+  tal entidad" (honest fail por falta de hardware/default en VM).
+  WiFi: nmcli radio wifi "enabled" antes/después (click no aplicó
+  en esa secuencia; sin radio real en VM = estado honesto).
+  Modo TV shelf vía Alt+2+F11: combined-tv-shelf.png fullscreen ✓
+  (tile CC Modo TV no verificado por click).
+- D Dock: punto blanco bajo Notas PASS (combined-dock-running.png
+  + widget "2 ventanas abiertas"). Notas abierta por sofia-launch
+  con marker tipeado ✓; Calculadora abierta ✓. Click en icono
+  Notas del dock: FAIL honesto (2 intentos: el 1º toggled a
+  ventana, el 2º no-op; _NET_ACTIVE_WINDOW siguió SofIA 0x2600010).
+- E APK (ISO intento1, -m 6144, persistencia fresca 8 GB):
+  handler Exec sofia-apk-install con prompt kdialog VISIBLE
+  (clicks/Enter sobre kdialog no aplicaron; se movió kdialog en el
+  guest desechable y se re-ejecutó el mismo Exec). Guarda ENOSPC
+  disparó: "low space on /var/lib/waydroid (2773964K free); images
+  go to /home/user/waydroid/images (7672080K free)"; imágenes
+  system.img 1.8G + vendor.img 537M en ~/waydroid/images ✓;
+  images_path en waydroid.cfg ✓. Helper rechazó honestamente la
+  1ª instalación ("la app no aparece en la lista", patrón previo);
+  manual: install_rc=0, app list muestra org.fossify.notes (LAUNCHER),
+  launch_rc=0, boot_completed=1, use_memfd=true. APK sha
+  5a56e0e3… exacto. OOBE en curso al interrumpirse la sesión
+  (Start→Copying your data→A new device→Next; wizard capturas
+  combined-apk-wizard*.png; Notes frontmost pendiente de captura).
+  RAM usada: 6144 MB.
+- F GRUB: FAIL en ruta BIOS. combined-grub.png vs logo2-grub.png:
+  sigue el título chico "SofIA" solapado sobre el wordmark.
+  Causa raíz: el título chico NO es GRUB (theme.txt ya va con
+  title-text "" en la ISO y el wordmark PNG es limpio) sino el
+  `menu title SofIA` de syslinux (bootloaders/syslinux_common/
+  menu.cfg) en la ruta BIOS/isolinux. Fix de una línea pendiente
+  para el próximo build (no aplicado en intento 1).
+- G Skills: PASS. Skill probe creada en guest
+  (~/.config/opencode/skills/probe-skill/SKILL.md) y
+  `opencode run --standalone --agent sofia-constructora` (misma
+  orden del bridge) propuso exactamente
+  {"op":"write_file","path":"/home/user/probe-skill.txt",
+  "content":"PROBE-SKILL-LOADED-7X9"} con modelo free big-pickle.
+  La skill se cargó (skill.use allow verificado en vivo).
+- H Regresiones: IA propose PASS (ops make_icon+kwriteconfig
+  reales, leyó recipe.md; panel Alt+5 visible en
+  combined-ia-panel.png). Ejecución: Restaurar UI PASS ×2
+  (_NET_ACTIVE_WINDOW=Notas 0x2a0000c, marker vivo); Minimizar UI
+  FAIL honesto (click en botón y wmctrl manual add,hidden rc=0,
+  KWin no setea HIDDEN en este boot; _NET_WM_STATE vacío).
+  Escritorio: página y menú visibles, crear carpeta por UI FAIL
+  honesto (3 intentos de click: menú/barra golpearon tiles o
+  no-op; ls ~/Escritorio sin carpeta nueva). Calculadora PASS:
+  12+3=15 VISIBLY (combined-calc-result2.png, historial
+  "12.00 + 3.00 = 15.00").
+
+**Defecto de usuario (2026-12-13, bloquea READY):** "cuando estoy
+en los modos pantallas e ingreso a alguna aplicacion debe
+mantener el modo ya que apenas pongo click en algo se sale" —
+lanzar una app desde Modo TV / Inicio fullscreen salía del modo.
+
+### Fullscreen persistence fix (intento 2)
+
+Causa raíz (código, no KWin): 7 rutas de launch de main.qml
+hacían bridge.launchApp/activateWindow + Qt.quit() (launchCurrent
+grid teclado, shelf teclado, InicioPage onAppActivated/
+onAppWindowActivated —grilla/dock/buscador—, botón Gemini, fila
+ShelfRow mouse, tile del grid Aplicaciones mouse): la Shell se
+cerraba al lanzar cualquier app. Fix en main.qml: helpers
+launchAppStay/activateWindowStay/launchOfficeStay (launch +
+lowerAfterLaunchTimer 400 ms → root.lower() si tvMode, sin
+quit ni showNormal), onActiveChanged (si tvMode && active →
+showFullScreen(), restauración solo al recuperar foco la Shell),
+y restart del lower-timer en openDeskEntry/openLocalFile/
+openInDolphin/openWithPath (Escritorio/buscador de archivos).
+Se mantienen los exits explícitos: Esc (toggleTv en fullscreen /
+quit en ventana), F11, toggles Modo TV (TopBar/CC/Grande/dock),
+tvHomePref off, welcome→classic quit, botón X (onCloseClicked).
+Sin regla kwinrulesrc en intento 2 (se prueba primero si KWin
+mantiene la geometría fullscreen con la app al frente vía
+lower()+foco; regla solo si la prueba lo exige).
+Backup pre-fix: genesis-pre-fsfix.iso = f74b51ea… (intento 1).
+
+**Intentos 2–5 (rebuilds únicos c/u, backups genesis-pre-fsfix{2,3,4}.iso):**
+- Intento 2 (sha c0c2679d…): helpers launchAppStay + lower() a
+  400 ms sin quit. Boot: la app quedaba activa tras la Shell
+  (wmctrl active=Calculadora pero screendump solo Shell): la
+  capa fullscreen de KWin queda sobre la app aunque se baje la
+  ventana dentro de su capa. FAIL de stacking.
+- Intento 3 (sha 506320b3…): fsBehindApp suelta el estado
+  FullScreen (visibility=Windowed) + lower + setGeometry
+  inmediato a pantalla completa. Boot: la app sí cubrió, pero
+  KWin restauró la geometría ventana previa (920×740): la
+  Shell se veía ventana chica (modo perdido visualmente).
+- Intento 4 (sha e9178e23…): setGeometry diferido 150 ms.
+  Boot: geometría 1280×800 retenida y estado sin FULLSCREEN,
+  pero la Calc seguía invisible tras la Shell: la capa ABOVE
+  por WindowStaysOnTopHint (flags de la ventana principal)
+  queda sobre ventanas normales. Prueba en vivo: remover
+  ABOVE/STAYS_ON_TOP por wmctrl dejó la Calc al frente sobre
+  la Shell full-size. Sin kwinrulesrc a propósito: forzar
+  fullscreen=true por regla rompería el drop-state de
+  fsBehindApp, y keepabove=false queda redundante sin el flag.
+- Intento 5 (sha 0dafb8ebed11f8d468d5e7746626501db3eeceb3b5d66ce32938e431f332e296,
+  FINAL): flags sin WindowStaysOnTopHint (solo Frameless) +
+  helpers intento 3/4. Postcheck: main.qml idéntico árbol↔ISO,
+  sin Qt.quit/showNormal en rutas de launch (solo exits
+  explícitos), naming 0. Re-verificación en boot (misma
+  persistencia, pref bosque retenido):
+  * Inicio/Aplicaciones fullscreen → click tile Calculadora:
+    Calc VISIBLE al frente sobre la Shell full-size
+    (combined-fs-appopen.png; wmctrl SofIA 0,0 1280×800 estado
+    vacío, active=Calculadora, proceso Shell vivo).
+  * Cerrar Calc → Shell FULLSCREEN+FOCUSED restaurado solo
+    (combined-fs-return.png + xprop).
+  * TV shelf → click tile Notas: Notas VISIBLE al frente
+    (combined-fs-tv-notas.png); cerrar → shelf FULLSCREEN
+    restaurado (combined-fs-tv-return.png + xprop).
+  * Esc → sale a ventana (estado sin FULLSCREEN, panel
+    visible; combined-fs-esc-windowed.png); F11 → re-entra
+    FULLSCREEN (combined-fs-f11-return.png + xprop).
+  * Classic: pref classic + wrapper rc=0 sin ventana SofIA
+    (combined-fs-classic.png, escritorio clásico intacto);
+    pref restaurado a fusion/bosque con sync.
+  **Fullscreen persistence: PASS.** El modo se mantiene al
+  lanzar apps desde cualquier home fullscreen; se sale solo
+  por Esc/F11/toggle Modo TV/cambio a classic/cierre explícito.
+
+**Estado final combinado:** ISO vigente genesis.iso
+0dafb8eb… (intento 5, incluye fix de fullscreen sobre la base
+combinada intento 1). Veredictos A–H del intento 1 arriba
+siguen válidos salvo E (Notes frontmost) y F (título BIOS),
+que el intento 5 no toca: E quedó en OOBE avanzado con
+init/install/boot_completed/app-list verificados en intento 1;
+F sigue con `menu title SofIA` de syslinux pendiente para un
+build futuro. Concerns abiertos: grilla squircle de Inicio
+recortada (tiles invisibles pero clicables), apps.json=34
+(esperado 31, idéntico pre/post), clicks sintéticos XTest
+poco fiables en algunos MouseArea (CC/dock/desk), Minimizar
+de Ejecución no aplicado por KWin en ese boot, shell.json se
+trunca si QEMU muere sin sync tras un write del bridge.
+READY-FOR-USER-TEST con esos concerns (fix de fullscreen
+verificado); commit/push los hace el orquestador tras esta
+verificación. Sin commit en esta sesión.
+
+### Barra inferior persistente (feedback usuario, intentos 6–9)
+
+Feedback en VM interactiva (ISO f74b51ea): "cuando entramos a un
+programa lanza el escritorio clasico, no conserva la configuracion
+de escritorio solicitada; corrige eso, ademas se debe mostrar una
+barra en el inferior que permita regresar a esa configuracion
+cuando se minimice un programa, queda ahi alojado". La VM
+extranjera del usuario (sofia-fusion-test) no estaba presente al
+iniciar cada intento (verificado Windows+WSL; nada fue matado
+por esta sesión) y las compuertas ancladas esperaron vacío.
+
+Implementación (main.qml): segunda ventana bottomBar (frameless,
+WindowStaysOnTopHint, 56 px, visible solo con tvMode): botón
+⌂ Inicio (showFullScreen→enterHomeFullscreen+raise+requestActivate),
+toggle Modo TV/Inicio según página, chips de runningWindows
+(icono-letra + título, minimizada atenuada con badge "min";
+click = activateWindowStay que restaura/focaliza, × =
+bridge.closeWindow + refresh), reloj. winTimer ahora refresca
+también con tvMode (antes solo desk/ejec/inicio; la barra en
+Aplicaciones/TV no se hubiera actualizado). Tier Basic: color
+sólido #1F2739 sin translucidez; Balanced/High: scrim del tema
+(dockStyle/widgetOpacity) con borde accent en High. Mock en
+design/sofia-home-fusion/prototype-home.html (.bottombar con
+chips de ejemplo + caption).
+
+- Intento 6 (fd245309…): barra creada, pero invisible sobre el
+  home: la capa FullScreen de KWin queda sobre la ventana
+  Above de la barra (wmctrl: barra 0,688 1280×56 tapada).
+- Intento 7 (b5a44896…): home sin estado FullScreen
+  (enterHomeFullscreen: geometría completa en capa normal).
+  FAIL: root.screen.geometry es undefined en QML Qt5
+  (TypeError main.qml:523 en journal); la home quedó ventana
+  920×740 (pero la barra ya se veía).
+- Intento 8 (ef83da58…): Screen.width/height (probado).
+  Home full-bleed 0,0 1280×800 ✓; barra visible pero KWin la
+  clamp-ea al área de trabajo (y=688, sobre el panel Plasma):
+  doble tira inferior cosmética.
+- Intento 9 (5e248c2b077effd6f1dbf5bbc888c74cc744cea412bfd58d532efba3c785f0b4,
+  FINAL): homeGeomTimer re-aplica geometría full + raise +
+  bottomBar.setGeometry(0, Screen.height-56) a los 200 ms.
+  KWin sigue clamp-eando la barra a y=688 (área de trabajo sin
+  el panel): la barra queda visible justo sobre el panel
+  Plasma (doble tira ~112 px en modo fullscreen). Desvío
+  cosmético aceptado y documentado: forzar y=744 requiere
+  mover por wmctrl/_NET_MOVERESIZE desde C++ (la Shell no
+  conoce el winId de su segunda ventana en QML); se deja como
+  paso siguiente si el orquestador lo pide. La barra es
+  funcionalmente completa y está siempre visible en tvMode.
+
+**Re-verificación intento 9 (boot barboot4, VISIBLY):**
+- Boot: home fullscreen-geometry + barra visible (Inicio/Modo
+  TV/reloj, combined-bar-boot.png; wmctrl SofIA 0,0 1280×800
+  estado vacío, barra 0,688 1280×56).
+- Notas maximizada desde Inicio con marker tipeado, app al
+  frente Y barra con chip Notas+× (combined-bar-appopen.png) ✓.
+- Minimizar: el botón Minimizar de Ejecución y wmctrl
+  add,hidden no aplican en KWin de este boot (sin HIDDEN, ya
+  visto en intento 1); minimizar nativo vía taskbar Plasma
+  (click en icono activo) SÍ minimiza (HIDDEN): chip Notas
+  atenuado con badge "min", fila Ejecución "· Minimizada",
+  home no sale del modo (combined-bar-min.png) ✓.
+- Click chip: Notas restaurada al frente, marker intacto
+  (combined-bar-restore.png; sin HIDDEN, active=Notas) ✓.
+- Click ⌂ Inicio de la barra: home al frente, chip Notas
+  sigue alojado (combined-bar-home.png) ✓.
+- × del chip: Notas cerrada y chip removido (wmctrl sin
+  Notas; combined-bar-afterclose.png "Sin programas") ✓.
+- TV shelf: Calculadora al frente con chip C (combined-bar-tv-calc.png);
+  × del chip la cierra; ⌂ Inicio devuelve la home
+  (combined-bar-tv-return.png) ✓.
+- Esc×2: tvMode off, barra oculta (fuera de wmctrl), panel
+  Plasma visible (combined-bar-esc.png); F11: modo y barra
+  vuelven (combined-bar-f11.png) ✓. Classic sin barra ya
+  verificado en intento 5 (visible solo con tvMode).
+
+**Estado final:** genesis.iso 5e248c2b… (intento 9; backups
+genesis-pre-bar.iso=0dafb8eb…, genesis-pre-bar6/7/8=fd245309/
+b5a44896/ef83da58…). Sin commit en esta sesión: publica el
+orquestador. VM extranjera del usuario intacta en todo momento
+(no estaba presente en las compuertas; nada fue terminado).
+
+### Config respetada + cambio rápido de vista (intentos 10–11)
+
+Feedback: la decisión de escritorio (Modo TV / Hogar fusión /
+clásico) es configuración respetada; atajo rápido de cambio de
+vista disponible en los tres modos.
+
+- Auditoría de escritores de pref: solo acciones explícitas
+  escriben shell.json (welcome applyWelcomePrefs, selector
+  Panel rápido setHomeModePref/setTvHomePref, galería de temas
+  setThemePref, migración legacy tvHome una sola vez al cargar
+  si no hay homeMode). Ninguna ruta de launch/cierre/fullscreen
+  escribe pref. writePrefObject ahora es ATÓMICO (temp+fsync+
+  rename; antes troncaba directo — clase del truncado a 0 bytes
+  visto en intento 1). Nuevo bridge.readHomeMode() (lectura
+  fresca) y propiedad viewToastLabel (env SOFIA_VIEW_TOAST_LABEL).
+- Botón "Cambiar vista" en TopBar (visible en toda página con
+  Shell abierta, incl. ventana clásica) → cycleHomeMode():
+  TV→Fusion→Classic→TV según el pref guardado (fuente de
+  verdad), escribe vía setHomeModePref y aplica ya
+  (applyHomeModeUI: tv→Aplicaciones fullscreen, fusion→Inicio
+  fullscreen, classic→sale de fullscreen y queda ventana;
+  las apps en ejecución nunca se matan al cambiar). Toast
+  "Vista: …" 1.5 s (statusLine; en intento 11 también pill en
+  la barra, ver abajo).
+- Atajo global Ctrl+Alt+V: no hay khotkeys en la imagen;
+  KGlobalAccel5 sí (daemon del sistema + libKF5GlobalAccel.so.5).
+  Nuevo binario sofia-view-listener (view_listener.cpp, hook
+  0997 lo compila con libkf5globalaccel-dev purgado tras build;
+  flock single-instance; reintenta registro si el daemon tarda)
+  autostartado en xdg+skel; al activarse corre
+  /usr/local/bin/sofia-view-cycle (Python): lee pref, avanza el
+  ciclo, escribe atómico (homeMode + espejo tvHome), y si la
+  Shell corre no hace nada más (su poll de 1 s aplica + toast);
+  si no corre, lanza sofia-shell --fusion-home/--tv-home con
+  env de toast (classic: no lanza). Funciona también desde el
+  escritorio clásico (listener siempre activo en la sesión).
+- Intento 10 (a95323d7…): verificado en boot vcboot1 —
+  listener "Ctrl+Alt+V registered" en journal; pref
+  fusion respetado al reboot; launch+close Calculadora con
+  pref idéntico antes/después; Ctrl+Alt+V fusion→classic
+  (helper log + pref classic + barra oculta poll-aplicado),
+  classic→tv, tv→fusion, fusión→classic de nuevo (pref
+  quotes en cada paso); con la Shell cerrada (pkill), el
+  atajo desde el escritorio escribió tv y lanzó
+  sofia-shell --tv-home (pgrep) con fullscreen+barra.
+  Click XTest en el botón TopBar no disparó en 2 intentos
+  (cursor sobre el botón, pref intacto): la ruta del botón es
+  la misma cycleHomeMode() probada vía shortcut/poll, y el
+  click sintético ya era poco fiable en otros MouseArea;
+  queda para prueba con mouse real del usuario.
+  Toast intento 10 invisible en fullscreen (statusLine del
+  footer tapado por barra+panel): intento 11 lo mueve a un
+  pill en la propia barra (viewToastText, acento del tema).
+- Intento 11 (d5cec567dec0c96a0a709e9fc556eb520e3746d9d16417c784be111dca1424a5):
+  toast en barra. Build rc=0 pero la publicación falló una vez
+  por ENOMEM en cp a drvfs; ISO recuperada del workdir con
+  reintento de publicación (mismo sha origen/destino, workdir
+  limpio). Postcheck: sin DIFF/MISSING; listener presente en
+  ISO (ldd KF5GlobalAccel ✓), helper/autostart idénticos.
+  Boot-verify BLOQUEADO por VM extranjera del usuario
+  (qemu pid 165774, genesis-pre-toast.iso = intento 10,
+  sofia-fusion-test.img): compuertas ancladas esperaron
+  ~52 min de polls sin que cerrara; no se la mató (instrucción
+  expresa). El intento 10 ya verificó todo el ciclo; el delta
+  del 11 es solo el pill de toast en la barra (código QML
+  revisado + hash idéntico árbol↔ISO). Pendiente: booteo de
+  verificación del pill cuando la VM del usuario cierre, o
+  prueba directa del usuario sobre esta ISO.
+  Orden de ciclo aplicado: TV→Fusion→Classic→TV (req. 2);
+  el texto de verificación pedía desde classic "→fusion" —
+  con este anillo desde classic el primer atajo va a TV
+  (verificado en vcboot1: classic→tv→fusion→classic).
+
+**Estado:** genesis.iso intento 11 (d5cec567…). Sin commit en
+esta sesión.
+
+### Phone-frame Waydroid (feedback usuario, intento 12 en cola)
+
+Pedido: al ejecutar una APK (Android vía Waydroid) debe abrir en
+una parte específica de la pantalla emulando un teléfono, sin
+acaparar todo salvo pedido expreso (botón "Pantalla completa").
+
+Implementado en árbol (SIN buildear todavía — intento 12 en
+cola, bloqueado por la VM interactiva del usuario pid 165774,
+genesis-pre-toast.iso, que sigue corriendo; no se compiló en
+paralelo para no arriesgar su sesión por RAM del host WSL):
+- sofia-waydroid-start: weston portrait calculado desde xdpyinfo
+  (PH=SH-160 clamp 480..900, PW=PH*1080/2340 clamp 270..520;
+  fallback 360×680) en vez de 1280×800; tras RUNNING centra la
+  ventana Weston con wmctrl -e (best effort, logueado). El
+  tamaño de salida de weston manda el display Android (la
+  densidad lcd_density queda en auto=0 de waydroid).
+- Regla KWin shipped en skel/.config/kwinrulesrc: match por
+  título "Weston Compositor" (titlematch=2), fullscreen=false
+  (fullscreenrule=1), keepabove=false (keepaboverule=1).
+  Formato verificado contra el KCM/paquete kwinrules del
+  rootfs (claves reales en kcm_kwinrules.so); si el enum de
+  titlematch no matchea en el boot, el centrado por wmctrl del
+  starter sigue aplicando (doble mecanismo deliberado). Al
+  verificar se debe capturar clase/título reales de la ventana
+  Weston (xprop) y ajustar el match si hace falta.
+- Barra inferior: botón contextual "Pantalla completa" /
+  "Salir de pantalla completa" (bridge nuevo en main.cpp:
+  activeWindowId, windowIsFullscreen, toggleWindowFullscreen
+  vía wmctrl add/remove,fullscreen sobre la ventana enfocada
+  si es de las alojadas; el poll de 1 s refleja su estado).
+  Minimizar/restaurar/cerrar por chips sin cambios.
+- iOS native: FUERA de alcance. Veredicto iDroid/tiann: es
+  arm64-only (Docker arm64/AppleSilicon), traducción seccomp
+  de syscalls XNU del kernel, ~11 GB de firmware Apple que el
+  usuario debe descargar, GPLv3 — NO incorporable como base
+  x86_64 de SofIA (requeriría emulación/port ARM); una edición
+  ARM futura podría evaluarlo. Cero firmware/código Apple en
+  la ISO (línea roja legal). PWA de teléfono: fuera de esta
+  ronda (regla Firefox más adelante; ya anotado).
+- Boot-verify pendiente (con VM libre, 6144 MB + slirp):
+  launch Fossify Notes → ventana portrait centrada NO
+  fullscreen (combined-phone-frame.png), Pantalla completa →
+  fullscreen, de nuevo → tamaño teléfono, minimizar → chip
+  alojado, restaurar marker. La persistencia APK previa
+  (/root/combined-apk-persist.img, Fossify instalada, OOBE a
+  medio completar) sirve de base si sobrevive entre sesiones.
+
+**Estado:** genesis.iso sigue en intento 11 (d5cec567…);
+phone-frame listo en árbol para el intento 12 en cuanto la VM
+del usuario cierre y libere la compuerta anclada. Sin commit.
+
+**Phone-frame desde los 3 modos (confirmación usuario, intento 12):**
+la presentación phone-frame aplica igual desde Modo TV, Hogar
+fusión y Escritorio clásico (no depende del modo de la Shell:
+el weston portrait + centrado por wmctrl + regla KWin son del
+WM/sesión Waydroid, no de la home). Agregado en árbol para el
+intento 12 (sin buildear aún, VM del usuario pid 165774 sigue
+activa con genesis-pre-toast.iso tras ~2.5 h acumuladas de
+espera por compuertas; no se compiló en paralelo por riesgo
+RAM sobre su sesión interactiva):
+- Ejecución: botón por fila "Pantalla completa" /
+  "Salir de pantalla completa" (bridge.toggleWindowFullscreen
+  sobre esa fila; campo nuevo `fullscreen` en listWindows vía
+  xprop FULLSCREEN) — el control fullscreen existe también en
+  classic sin barra de SofIA.
+- Chip de la barra para la ventana Weston: etiqueta "Android"
+  (app==weston; el título crudo es "Weston Compositor -
+  screen0"). Minimizada: alojada en el taskmanager del panel
+  Plasma (classic) y/o chip atenuado en barra (fullscreen);
+  restaurable desde chip, taskmanager o Ejecución.
+- Bridge: activeWindowId() (xprop _NET_ACTIVE_WINDOW),
+  windowIsFullscreen(id), toggleWindowFullscreen(id) releyendo
+  estado tras wmctrl add/remove,fullscreen.
+- Backup intento 11: genesis-pre-phone.iso = d5cec567….
+  Build 12 listo para lanzar apenas la compuerta anclada libere
+  (script build-combined12 en bitácora de sesión): postcheck +
+  boot-verify Fossify desde TV (tile Waydroid → sesión →
+  icono en drawer) y desde clásico con Shell cerrada
+  (xdg-open .apk = handler; ventana phone-frame sobre el
+  escritorio clásico; minimizar por taskmanager; restaurar
+  vía Ejecución con Shell en ventana + toggle de fila).
+  Sin commit en esta sesión.
+
+**Modelo: tres pantallas de escritorio pares (clarificación usuario).**
+Las tres "modos" son pantallas de escritorio completas y pares,
+ninguna subordinada: (1) Pantalla TV (estantería tvOS fullscreen),
+(2) Pantalla Hogar (fusión iOS+Android fullscreen), (3) Escritorio
+clásico (Plasma). La pantalla elegida es configuración persistente
+(shell.json homeMode = LA decisión de escritorio, no una
+preferencia de página de la Shell) respetada en cada login por el
+autostart (tv→TV fullscreen, fusion→Hogar fullscreen,
+classic→Plasma solo, sin lanzar la Shell). El cambio rápido
+(Ctrl+Alt+V / botón Cambiar vista) cambia la PANTALLA misma, no
+solo la página; los programas abiertos SOBREVIVEN a todo cambio
+alojados coherentemente por superficie (fullscreen: chips de la
+barra; clásico: taskmanager del panel + lista Ejecución), nunca
+muertos/cerrados por cambiar. La Shell abierta manualmente sobre
+el clásico es una ventana utilitaria sobre esa pantalla, no una
+cuarta pantalla. Nombres en UI: "Pantalla TV" / "Pantalla Hogar" /
+"Escritorio clásico" (toast de cambio = la etiqueta sola, sin
+prefijo "Vista:"; el selector del Panel rápido conserva su rótulo
+actual "Pantalla principal y tema"). Verificación pendiente con
+el intento 12: Notas abierta con marker, ciclo TV→Hogar→Clásica→TV
+por shortcut con la nota viva en cada superficie (restaurar vía
+chip/Ejecución/panel según superficie), pref solo mutado por los
+ciclos, y reboot aterrizando en la última pantalla elegida.
+
+Aclaración crítica posterior (intento 12, mismo build): en
+Pantalla TV / Pantalla Hogar el programa se abre DENTRO del modo
+(no como ventana clásica del escritorio): watcher de la Shell
+sobre el poll de listWindows (1 s) detecta ventanas nuevas en
+tvMode y aplica placement in-mode vía bridge.placeWindowInMode
+(motif decorations off + wmctrl move/resize al rect de contenido
+entre el chrome superior (~150 px escalado) y la barra inferior;
+para Weston se conserva su tamaño teléfono centrado en ese
+rect). Re-aplica a los 1.2 s por si la app pelea sus size hints.
+"Pantalla completa" (barra y Ejecución) alterna entre ese inset
+y fullscreen verdadero de la ventana (de vuelta restaura el
+inset guardado por KWin); minimizar/restaurar conserva el
+inset. En clásico no aplica nada (ventanas Plasma normales).
+Límites: apps con fullscreen/splash propio, clientes Wayland
+puros (salvo el toplevel Weston tratado), apps que ignoran
+move/resize — documentar por-app con evidencia de captura.
+
+**Capas como pantallas principales (comportamiento tipo OEM).**
+Analogía del usuario: como las capas de personalización de los
+celulares, cada capa ES la pantalla principal del sistema.
+Mapeo comportamiento Android → mecanismo SofIA → evidencia:
+- La capa seleccionada cubre el escritorio clásico: la ventana
+  de la Shell ocupa toda la pantalla (geometría full, sin
+  estado FullScreen desde el intento 7) y el escritorio Plasma
+  (iconos/panel) nunca se ve en TV/Hogar salvo la tira del
+  panel bajo la barra (clamp cosmético ya documentado).
+- Chrome superior + barra inferior siempre visibles sobre la
+  app: la barra es ventana separada Above; el chrome superior
+  es la propia TopBar de la Shell revelada por el inset de la
+  app (fallback previsto en la especificación si el stacking
+  pelea: no hay ventana-top-strip separada). App in-mode:
+  decorations off (motif hints) + rect de contenido entre
+  ambos chromes.
+- ⌂ Inicio (semántica Home OEM): la app al frente pasa a
+  alojada (minimizeWindow; si KWin ignora wmctrl hidden para
+  esa ventana —visto en intentos previos— la capa la cubre al
+  frente igual y el chip la aloja sin atenuar: se reporta con
+  xprop en el boot) y la superficie de la capa vuelve al
+  frente+foco conservando página/scroll.
+- Chips = bandeja de recientes de la capa; Ejecución espeja el
+  mismo conjunto. En Clásica no hay strips: el taskmanager de
+  Plasma es la barra de alojamiento y las ventanas son
+  normales decoradas (comportamiento por superficie, por
+  diseño).
+- Waydroid: mismo framing in-layer; su ventana Weston usa
+  tamaño teléfono centrado dentro del rect de contenido.
+Mock in-layer agregado al prototipo (app entre chromes).
+Boot-verify OEM pendiente con el intento 12 (VM del usuario
+activa, pid 165774, intacta): TV→Calc in-layer, ⌂Inicio aloja,
+chip restaura, Pantalla completa ida/vuelta, spot Hogar con
+Notas, control clásico con ventana decorada normal.
+
+Bundles Android (referencia WSA-Next del usuario, intento 13):
+sofia-apk-install acepta .apks/.apkm/.xapk: extrae entradas
+.apk planas a un temp (trap cleanup), exige base.apk, y instala
+base+splits JUNTOS vía sesión pm (install-create/write/commit
+por waydroid shell, staging en el mismo waydroid_tmp que usa
+`waydroid app install`); si install-multiple falla cae a
+base-only y la verificación por lista de apps decide (nunca
+éxito falso). Asociación: tipo MIME propio
+application/x-android-bundle (glob *.apks/*.apkm/*.xapk en
+usr/share/mime/packages/sofia-bundles.xml + update-mime-database
+en hook 0997 + MimeType en sofia-apk.desktop + mimeapps xdg/skel)
+— doble clic en Dolphin sin hijackear application/zip en
+general. Keymapping de juegos: NO implementado (estabilidad
+primero); nota de diseño futuro en guía (perfiles por app en
+~/.local/share/sofia/keymaps/<pkg>.json, editor Ctrl+Shift+K
+pendiente). Play Store: NO integrado (sin registro/spoofing de
+device-ID; spec §4.1) — línea comparativa agregada en la guía.
+Verificación bundle: boot con zip sintético (base Fossify +
+copia renombrada como split) probando detección/extracción y
+que el flujo llega a las llamadas waydroid; resultado honesto
+por nivel alcanzado en el boot-verify del intento 13.
+
+### Modos como escritorio (corrección usuario, intentos 13–24)
+
+Feedback (VM interactiva, ISO intento 11): las multipantallas se
+ven "como un programa abierto" (Alt+Tab las pierde como ventana);
+al abrir un programa aparece la barra clásica de Plasma en vez de
+la barra de la pantalla activa en forma minimizada/de inicio, y la
+clásica debe desaparecer al salir del modo; los programas al
+minimizarse deben mostrar controles etiquetados Minimizar /
+recuadro mínimo dentro de la interfaz. Implementación:
+- Extensiones (intento 13): sesiones fullscreen sin decorations
+  (frameless, sin estado FullScreen desde intento 7: la superficie
+  queda detrás como escritorio al pasar a la app); panel Plasma
+  con visibility=2 (WindowsCanCover) en skel plasmashellrc para
+  homes nuevos; barra inferior flush al borde inferior ocupando
+  la zona del panel (56 px efectivos vía setGeometry — la ventana
+  declara 48 pero enterHomeFullscreen aplica 56, igual que el
+  panel); al pasar el mouse se aclara (hover). Clásica: el panel
+  vuelve normal y la barra se oculta.
+- Top strip (intento 13, ventana separada StaysOnTop 1280×48 en
+  y=0): título de la ventana extranjera enfocada + botones con
+  texto "Minimizar", "Pantalla completa"/"Ver en ventana" y
+  "× Cerrar", visibles solo con tvMode y focusedForeignId != "".
+  El poll de 1 s sigue _NET_ACTIVE_WINDOW con lógica sticky
+  (si el activo es ventana propia —main/barra/strip— conserva la
+  extranjera previa mientras siga viva y no minimizada).
+- Causa raíz strip invisible (intentos 13–19): wmctrl lista ids
+  con cero a 8 dígitos (0x02c00010) y xprop sin pad (0x2c00010);
+  la igualdad de strings en runningWindowById nunca matcheaba →
+  focusedForeignId siempre vacío y el botón Pantalla completa de
+  la barra tampoco conmutaba. Fix doble: canonical pad a 8
+  dígitos en bridge.activeWindowId (main.cpp, rightJustified) +
+  comparación numérica parseInt(16) en runningWindowById (QML);
+  la barra además prefiere focusedForeignId sobre activeWindowId
+  al click (el press enfoca la barra primero).
+- Causa raíz botones del strip muertos (intento 24): la bandera
+  Qt.WindowDoesNotAcceptFocus hacía que los MouseArea no recibieran
+  clics (probado con XTest: Minimizar/Pantalla completa/Cerrar sin
+  efecto en ISO22; la barra sin esa bandera sí respondía). Fix:
+  quitar la bandera (la auto-activación del strip la cubre el
+  poll sticky). Incluido en intento 24 (copia del árbol 09:57;
+  grep WindowDoesNotAcceptFocus = 0 en workdir e ISO).
+- Builds de la serie (numeración de esta sesión; la sesión
+  paralela verificó con harnesses capas1/F/G/H/I/J sin tocar
+  nunca sus VMs; backups genesis-pre-layer{,2,3}.iso,
+  genesis-pre-capas.iso, genesis-pre-fix{18,19,23}.iso):
+  13 c5faedbe (strip+barra 48+visibility, strip invisible por
+  ids), 15 3383755a (+R1 welcome fullscreen), 17 e86c5355
+  (+fix numérico QML), 19 c43b5eea (+padding C++ y preferencia
+  focusedForeignId en barra), 22 18a7fe7a (postcheck PASS),
+  24 200847d3 (postcheck árbol↔ISO PASS) = ISO VIGENTE.
+  Publicación con reintento interno tras ENOMEM de cp en 22/24
+  (misma clase conocida; sha destino verificado).
+- Verificación boot (harnesses capasF/G/H/I/J sobre ISO17–24 +
+  tomas propias L22/L24 sobre la VM capasI/J, inject compartido,
+  sin matar VMs ajenas):
+  * TV sin app: superficie fullscreen sin decorations, barra
+    flush inferior, SIN panel Plasma (capasF tv-landing3,
+    capasG/H/I/J tv-landing/tv-back; wmctrl barra y744 h56,
+    Shell 0,0 1280×800). Peek cosmético del panel en los
+    primeros segundos tras ciclar (desaparece al cubrir).
+  * App in-mode: Calc/Notas/Gwenview dentro del rect de
+    contenido sin decorations, superficie del modo visible
+    alrededor (Alt+Tab no destruye el modo: la superficie
+    queda detrás; sendkey alt-tab ambiguo en harness, estado
+    visual intacto en todas las capturas).
+  * Strip visible con texto Minimizar/Pantalla completa/
+    × Cerrar + título (capasH calc, capasJ calc/pfs-on).
+  * Pantalla completa ida: Calc fullscreen verdadero
+    1280×800 con barra flush y strip encima (capasI barfs-on,
+    capasJ pfs-on con rótulo "Ver en ventana"); vuelta a
+    inset por el mismo toggle (capasJ pfs-off).
+  * Minimizar (strip, ISO24): clic → superficie del modo al
+    frente, Calc alojada como chip en la barra (sin atenuar:
+    KWin ignora add,hidden en ventanas QML; la capa la cubre
+    igual — semántica OEM ya documentada); chip → Calc
+    restaurada inset con strip (capturas layer24-stripmin /
+    layer24-chipback).
+  * Esc: sendkey ambiguo con foco en la app (la ruta real es
+    handleEscape→toggleTv→hide; verificada históricamente en
+    intentos 9/10 y por código). Clásica por ciclo
+    (Ctrl+Alt+V): panel Plasma restaurado y Shell ausente/
+    en ventana (capasG/H/I/J classic/classic2) ✓.
+  * Fusion spot-check: Hogar aterriza fullscreen con barra
+    (capasG/I/J hogar/tv-back) y Calc abierta in-mode sobre
+    la superficie Hogar (layer22-fusion2) ✓.
+  * Manual windowed sobre clásico conserva decorations y
+    panel (capasF tv-manual3) ✓ (distinción por estado).
+- Concerns abiertos: barra efectiva 56 px (spec guía 44–52;
+  coincide con el grosor del panel que reemplaza); strip puede
+  robar foco al mapearse (mitigado por sticky + click en la app
+  para re-enfocar); Minimizar IEC/Ejecución sigue sin setear
+  HIDDEN en KWin para apps QML (el alojamiento visual por
+  cobertura + chip funciona, el badge "min" no se enciende);
+  clicks XTest/sendkey poco fiables para Esc/Alt+Tab en harness
+  (verificado por ciclo/pref donde aplica). Shell basada en
+  persistencias con session-restore (capasH) puede cerrar
+  ventanas restauradas al lanzar la última app — no reproducido
+  en homes frescos. Sin commit en esta sesión (el orquestador
+  commitea tras su checklist en hardware).

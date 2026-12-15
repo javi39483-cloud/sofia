@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SofIA Cambio de vista (Ctrl+Alt+V)
+Comment=Registra el atajo global Ctrl+Alt+V de cambio de vista de SofIA
+Exec=/usr/bin/sofia-view-listener
+X-GNOME-Autostart-enabled=true
+Hidden=false
+Terminal=false
+OnlyShowIn=KDE;
+Categories=System;

@@ -9,6 +9,13 @@
 //   documentsDir() -> local file helpers (home-confined reads/writes)
 //   toggleMute()   -> pactl set-sink-mute @DEFAULT_SINK@ toggle, then re-read
 //   toggleWifi()   -> nmcli radio wifi toggle, then re-read
+//   homeMode/theme/welcomeSeen prefs + theme tokens (fusion home):
+//     shell.json {homeMode: tv|fusion|classic, theme: <id>,
+//     welcomeSeen: bool, accent: #RRGGBB}; legacy tvHome migrates
+//     silently (true->tv, false->classic, theme amanecer-sofia,
+//     synthetic welcomeSeen). getThemeTokens()/listThemes() resolve
+//     /usr/share/sofia/themes + ~/.local/share/sofia/themes packs
+//     (data only; python helper /usr/share/sofia/tools/sofia_theme.py).
 // State strings are read back from the real tools after every action.
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -34,6 +41,8 @@
 #include <QStorageInfo>
 #include <QDateTime>
 #include <QDirIterator>
+#include <QMap>
+#include <unistd.h>
 #include <algorithm>
 
 // Provides image://icon/<name> for QML Image elements (a plain
@@ -70,6 +79,7 @@ class Bridge : public QObject {
     // (Dolphin servicemenus + Notas launch the Shell with these).
     Q_PROPERTY(QString iaContext READ iaContext NOTIFY iaContextChanged)
     Q_PROPERTY(QString iaPreset READ iaPreset NOTIFY iaPresetChanged)
+    Q_PROPERTY(bool iaPageRequested READ iaPageRequested NOTIFY iaPageRequestedChanged)
     // tvOS shell: perf tier for QML (basic|balanced|high).
     Q_PROPERTY(QString perfTier READ perfTier NOTIFY perfTierChanged)
     // Desktop-tab tools availability (gio trash / wmctrl windows).
@@ -79,9 +89,23 @@ class Bridge : public QObject {
     // default true) + --tv-home CLI request (autostart entry).
     Q_PROPERTY(bool tvHome READ tvHome NOTIFY tvHomeChanged)
     Q_PROPERTY(bool tvHomeRequested READ tvHomeRequested NOTIFY tvHomeRequestedChanged)
+    // Fusion home prefs (DESIGN SS5/SS11/SS12): homeMode is "" when
+    // undecided (first run -> welcome); theme defaults to the builtin
+    // "amanecer-sofia" token set; requestedHomeMode mirrors the
+    // --tv-home/--fusion-home/--classic-home CLI request.
+    Q_PROPERTY(QString homeMode READ homeMode NOTIFY homeModeChanged)
+    Q_PROPERTY(QString theme READ theme NOTIFY themeChanged)
+    Q_PROPERTY(bool welcomeSeen READ welcomeSeen NOTIFY welcomeSeenChanged)
+    Q_PROPERTY(QString requestedHomeMode READ requestedHomeMode
+               NOTIFY requestedHomeModeChanged)
+    // One-shot view label from SOFIA_VIEW_TOAST_LABEL env (set by
+    // the Ctrl+Alt+V helper when it launches this Shell in a new
+    // mode); empty for normal launches. Never emitted after load.
+    Q_PROPERTY(QString viewToastLabel READ viewToastLabel NOTIFY viewToastLabelChanged)
 public:
     explicit Bridge(QObject *parent = nullptr) : QObject(parent) {
-        m_tvHome = loadTvHomePref();
+        m_viewToastLabel = QString::fromUtf8(qgetenv("SOFIA_VIEW_TOAST_LABEL"));
+        loadHomePrefs();
         m_perfTier = detectPerfTier();
         m_gioAvailable = !QStandardPaths::findExecutable(QStringLiteral("gio")).isEmpty();
         m_wmctrlAvailable = !QStandardPaths::findExecutable(QStringLiteral("wmctrl")).isEmpty();
@@ -108,27 +132,221 @@ public:
     bool wmctrlAvailable() const { return m_wmctrlAvailable; }
     bool tvHome() const { return m_tvHome; }
     bool tvHomeRequested() const { return m_tvHomeRequested; }
+    QString homeMode() const { return m_homeMode; }
+    QString theme() const { return m_theme; }
+    bool welcomeSeen() const { return m_welcomeSeen; }
+    QString requestedHomeMode() const { return m_requestedHomeMode; }
+    QString viewToastLabel() const { return m_viewToastLabel; }
+
+    // Fresh read of the saved homeMode (external writers: the
+    // Ctrl+Alt+V helper). Legacy tvHome maps when homeMode absent.
+    Q_INVOKABLE QString readHomeMode() const {
+        const QJsonObject o = readPrefObject();
+        const QString m = o.value(QStringLiteral("homeMode")).toString();
+        if (isHomeMode(m)) return m;
+        const QJsonValue legacy = o.value(QStringLiteral("tvHome"));
+        if (legacy.isBool())
+            return legacy.toBool() ? QStringLiteral("tv") : QStringLiteral("classic");
+        return QString();
+    }
+    void setRequestedHomeMode(const QString &v) {
+        if (m_requestedHomeMode == v) return;
+        m_requestedHomeMode = v;
+        emit requestedHomeModeChanged();
+        setTvHomeRequested(v == QStringLiteral("tv"));
+    }
+    bool iaPageRequested() const { return m_iaPageRequested; }
+    void setIaPageRequested(bool v) {
+        if (m_iaPageRequested == v) return;
+        m_iaPageRequested = v;
+        emit iaPageRequestedChanged();
+    }
     void setTvHomeRequested(bool v) {
         if (m_tvHomeRequested == v) return;
         m_tvHomeRequested = v;
         emit tvHomeRequestedChanged();
     }
 
-    // Persist {"tvHome": bool} to ~/.config/sofia/shell.json.
+    // Legacy compat: the old {"tvHome": bool} toggle now writes the
+    // homeMode it always meant (SS5). The legacy key is read-only
+    // during migration and is no longer written by new pref writes
+    // (an existing key is preserved untouched in the merged object).
     Q_INVOKABLE bool setTvHomePref(bool v) {
-        QJsonObject o;
-        o.insert(QStringLiteral("tvHome"), v);
-        const QString path = shellPrefPath();
-        QDir().mkpath(QFileInfo(path).absolutePath());
-        QFile f(path);
-        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
-        const bool ok = f.write(QJsonDocument(o).toJson(QJsonDocument::Compact)) >= 0;
-        f.close();
-        if (ok && m_tvHome != v) {
-            m_tvHome = v;
-            emit tvHomeChanged();
+        return setHomeModePref(v ? QStringLiteral("tv")
+                                 : QStringLiteral("classic"));
+    }
+
+    Q_INVOKABLE bool setHomeModePref(const QString &mode) {
+        if (!isHomeMode(mode)) return false;
+        QJsonObject o = readPrefObject();
+        o.insert(QStringLiteral("homeMode"), mode);
+        if (!writePrefObject(o)) return false;
+        applyHomeMode(mode);
+        return true;
+    }
+
+    // Personalizar tab setters: explicit user actions only; every
+    // write goes through the atomic snapshot-then-rename pref path.
+    Q_INVOKABLE bool setIconShapePref(const QString &shape) {
+        if (shape != QStringLiteral("squircle")
+            && shape != QStringLiteral("circle")
+            && shape != QStringLiteral("square")) return false;
+        QJsonObject o = readPrefObject();
+        o.insert(QStringLiteral("iconShape"), shape);
+        return writePrefObject(o);
+    }
+
+    Q_INVOKABLE bool setDockStylePref(const QString &style) {
+        if (style != QStringLiteral("glass")
+            && style != QStringLiteral("solid")
+            && style != QStringLiteral("transparent")) return false;
+        QJsonObject o = readPrefObject();
+        o.insert(QStringLiteral("dockStyle"), style);
+        return writePrefObject(o);
+    }
+
+    Q_INVOKABLE bool setIconSizePref(const QString &size) {
+        if (size != QStringLiteral("small")
+            && size != QStringLiteral("medium")
+            && size != QStringLiteral("large")) return false;
+        QJsonObject o = readPrefObject();
+        o.insert(QStringLiteral("iconSize"), size);
+        return writePrefObject(o);
+    }
+
+    Q_INVOKABLE bool setWidgetPref(const QString &key, bool on) {
+        if (key != QStringLiteral("clock")
+            && key != QStringLiteral("storage")
+            && key != QStringLiteral("media")) return false;
+        QJsonObject o = readPrefObject();
+        QJsonObject w = o.value(QStringLiteral("widgets")).toObject();
+        w.insert(key, on);
+        o.insert(QStringLiteral("widgets"), w);
+        return writePrefObject(o);
+    }
+
+    Q_INVOKABLE bool setAccentPref(const QString &hex) {
+        if (!isHexColor(hex)) return false;
+        QJsonObject o = readPrefObject();
+        o.insert(QStringLiteral("accent"), hex);
+        return writePrefObject(o);
+    }
+
+    Q_INVOKABLE QString readPrefJson() const {
+        return jsonCompact(QJsonDocument(readPrefObject()));
+    }
+
+    Q_INVOKABLE QString deriveAccent(const QString &path) const {
+        int rc = -1;
+        const QString out = runCapture(
+            QStringLiteral("python3"),
+            {QStringLiteral("/usr/share/sofia/tools/sofia_theme.py"),
+             QStringLiteral("derive-accent"), path}, rc, 15000);
+        if (rc != 0) return QString();
+        const QJsonObject o = QJsonDocument::fromJson(out.toUtf8()).object();
+        const QString acc = o.value(QStringLiteral("accent")).toString();
+        return isHexColor(acc) ? acc : QString();
+    }
+
+    // Theme import: the helper validates first (manifest schema,
+    // zip-slip, file allowlist, size caps; themes are data only)
+    // and only then installs; a rejected import leaves the
+    // current theme untouched.
+    Q_INVOKABLE QString importTheme(const QString &path) const {
+        int rc = -1;
+        const QString out = runCapture(
+            QStringLiteral("python3"),
+            {QStringLiteral("/usr/share/sofia/tools/sofia_theme.py"),
+             QStringLiteral("import"), path}, rc, 60000);
+        QJsonObject o = QJsonDocument::fromJson(out.toUtf8()).object();
+        if (o.isEmpty()) {
+            o.insert(QStringLiteral("ok"), false);
+            o.insert(QStringLiteral("error"),
+                     QStringLiteral("import rc=%1").arg(rc));
         }
-        return ok;
+        return jsonCompact(QJsonDocument(o));
+    }
+
+    // Theme pref only (gallery Aplicar path): validated against the
+    // packs on disk; unknown/broken ids fall back to the builtin
+    // default instead of persisting a dangling id.
+    Q_INVOKABLE bool setThemePref(const QString &id) {
+        const QString tid = themeExists(id)
+                                ? id
+                                : QStringLiteral("amanecer-sofia");
+        QJsonObject o = readPrefObject();
+        o.insert(QStringLiteral("theme"), tid);
+        const QJsonObject tok = tokensForId(tid, false);
+        const QString acc = tok.value(QStringLiteral("accent")).toString();
+        if (isHexColor(acc))
+            o.insert(QStringLiteral("accent"), acc);
+        if (!writePrefObject(o)) return false;
+        if (m_theme != tid) {
+            m_theme = tid;
+            emit themeChanged();
+        }
+        return true;
+    }
+
+    // Welcome finish (SS12.4): one atomic write of homeMode + theme
+    // + welcomeSeen:true, with a timestamped snapshot of the prior
+    // shell.json first (same safety pattern as the ops flow).
+    Q_INVOKABLE bool applyWelcomePrefs(const QString &mode,
+                                       const QString &themeId) {
+        if (!isHomeMode(mode)) return false;
+        const QString tid = themeExists(themeId)
+                                ? themeId
+                                : QStringLiteral("amanecer-sofia");
+        QJsonObject o = readPrefObject();
+        o.insert(QStringLiteral("homeMode"), mode);
+        o.insert(QStringLiteral("theme"), tid);
+        o.insert(QStringLiteral("welcomeSeen"), true);
+        const QJsonObject tok = tokensForId(tid, false);
+        const QString acc = tok.value(QStringLiteral("accent")).toString();
+        if (isHexColor(acc))
+            o.insert(QStringLiteral("accent"), acc);
+        if (!writePrefObject(o)) return false;
+        applyHomeMode(mode);
+        if (m_theme != tid) {
+            m_theme = tid;
+            emit themeChanged();
+        }
+        if (!m_welcomeSeen) {
+            m_welcomeSeen = true;
+            emit welcomeSeenChanged();
+        }
+        return true;
+    }
+
+    // Resolved tokens for the currently saved theme (SS11.7): accent
+    // (= saved accent pref, else accentSeed, else first shelf stop),
+    // accent2, shelfStops, icon radius factor, dock style, widget
+    // opacity, radius/font scales, absolute wallpaper path (""
+    // when the pack has none). Unknown saved id -> builtin default
+    // tokens with "fallback":true (honest status, no broken paint).
+    Q_INVOKABLE QString getThemeTokens() const {
+        return jsonCompact(QJsonDocument(tokensForId(m_theme, true)));
+    }
+
+    // Tokens for any pack id (welcome/gallery preview; the saved
+    // accent pref is ignored so the preview shows the pack itself).
+    Q_INVOKABLE QString getThemeTokensFor(const QString &id) const {
+        return jsonCompact(QJsonDocument(tokensForId(id, false)));
+    }
+
+    Q_INVOKABLE QString listThemes() const {
+        QJsonArray arr;
+        const auto seen = collectThemeDirs();
+        for (auto it = seen.constBegin(); it != seen.constEnd(); ++it) {
+            QJsonObject m;
+            QString dir;
+            if (!readThemePack(it.value(), it.key(), &m, &dir)) continue;
+            QJsonObject e = tokensForManifest(m, dir, it.key(), false);
+            e.insert(QStringLiteral("builtin"),
+                     dir.startsWith(QStringLiteral("/usr/share/sofia/themes/")));
+            arr.append(e);
+        }
+        return jsonCompact(QJsonDocument(arr));
     }
     void setIaContext(const QString &v) {
         if (m_iaContext == v) return;
@@ -885,12 +1103,14 @@ public:
                 if (app0 == QStringLiteral("plasmashell")) continue;
             }
             bool minimized = false;
+            bool fullscreen = false;
             if (!xprop.isEmpty()) {
                 int xrc = -1;
                 const QString xo = runCapture(
                     xprop, {QStringLiteral("-id"), id,
                             QStringLiteral("_NET_WM_STATE")}, xrc, 1500);
                 minimized = (xrc == 0 && xo.contains(QStringLiteral("HIDDEN")));
+                fullscreen = (xrc == 0 && xo.contains(QStringLiteral("FULLSCREEN")));
             }
             QString app;
             QFile comm(QStringLiteral("/proc/%1/comm").arg(pid));
@@ -903,6 +1123,7 @@ public:
             e.insert(QStringLiteral("title"), title);
             e.insert(QStringLiteral("app"), app);
             e.insert(QStringLiteral("minimized"), minimized);
+            e.insert(QStringLiteral("fullscreen"), fullscreen);
             arr.append(e);
         }
         return jsonCompact(QJsonDocument(arr));
@@ -941,16 +1162,165 @@ public:
         return rc == 0;
     }
 
+    // Phone frame (user feedback 2026-12-13): bottom-bar
+    // "Pantalla completa" toggles the focused app window (Waydroid
+    // weston toplevel) between framed and fullscreen.
+    Q_INVOKABLE QString activeWindowId() const {
+        const QString xprop = QStandardPaths::findExecutable(QStringLiteral("xprop"));
+        if (xprop.isEmpty()) return QString();
+        int rc = -1;
+        const QString out = runCapture(
+            xprop, {QStringLiteral("-root"), QStringLiteral("_NET_ACTIVE_WINDOW")},
+            rc, 3000);
+        if (rc != 0) return QString();
+        const int hash = out.lastIndexOf(QLatin1Char('#'));
+        if (hash < 0) return QString();
+        const QString id = out.mid(hash + 1).trimmed();
+        if (!validWinId(id)) return QString();
+        // Canonical form matching wmctrl -l ids (zero-padded):
+        // xprop prints 0x3000010, wmctrl 0x03000010 — strict string
+        // compares in QML (runningWindowById) must see one form.
+        const QString hex = id.mid(2).toLower();
+        return QStringLiteral("0x") + hex.rightJustified(8, QLatin1Char('0'));
+    }
+
+    Q_INVOKABLE bool windowIsFullscreen(const QString &id) const {
+        if (!validWinId(id)) return false;
+        const QString xprop = QStandardPaths::findExecutable(QStringLiteral("xprop"));
+        if (xprop.isEmpty()) return false;
+        int rc = -1;
+        const QString out = runCapture(
+            xprop, {QStringLiteral("-id"), id, QStringLiteral("_NET_WM_STATE")},
+            rc, 3000);
+        return rc == 0 && out.contains(QStringLiteral("FULLSCREEN"));
+    }
+
+    // In-mode placement (user clarification 2026-12-13): in the
+    // fullscreen desktop screens a launched program opens INSIDE
+    // the mode frame — decorations off, inset in the content rect
+    // between chrome top and bottom bar. For Waydroid (weston
+    // toplevel) keep its phone size, centered in the content rect.
+    Q_INVOKABLE bool placeWindowInMode(const QString &id, int x, int y,
+                                       int w, int h, bool centerPhone) const {
+        if (!validWinId(id)) return false;
+        const QString wmctrl = QStandardPaths::findExecutable(QStringLiteral("wmctrl"));
+        const QString xprop = QStandardPaths::findExecutable(QStringLiteral("xprop"));
+        if (wmctrl.isEmpty()) return false;
+        int rc = -1;
+        runCapture(wmctrl, {QStringLiteral("-i"), QStringLiteral("-r"), id,
+                            QStringLiteral("-b"), QStringLiteral("remove,fullscreen")},
+                   rc, 3000);
+        if (!xprop.isEmpty()) {
+            runCapture(xprop,
+                       {QStringLiteral("-id"), id, QStringLiteral("-f"),
+                        QStringLiteral("_MOTIF_WM_HINTS"), QStringLiteral("32c"),
+                        QStringLiteral("-set"), QStringLiteral("_MOTIF_WM_HINTS"),
+                        QStringLiteral("0x2, 0x0, 0x0, 0x0, 0x0")},
+                       rc, 3000);
+        }
+        int fx = x, fy = y, fw = w, fh = h;
+        if (centerPhone) {
+            const QString geo = runCapture(
+                wmctrl, {QStringLiteral("-l"), QStringLiteral("-G")}, rc, 3000);
+            const QStringList lines = geo.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            for (const QString &line : lines) {
+                const QStringList tok = line.trimmed().split(QChar(' '), Qt::SkipEmptyParts);
+                if (tok.size() >= 6 && tok.at(0) == id) {
+                    fw = qMin(tok.at(4).toInt(), w);
+                    fh = qMin(tok.at(5).toInt(), h);
+                    fx = x + (w - fw) / 2;
+                    fy = y + (h - fh) / 2;
+                    break;
+                }
+            }
+        }
+        rc = -1;
+        runCapture(wmctrl,
+                   {QStringLiteral("-i"), QStringLiteral("-r"), id,
+                    QStringLiteral("-e"),
+                    QStringLiteral("0,%1,%2,%3,%4").arg(fx).arg(fy).arg(fw).arg(fh)},
+                   rc, 3000);
+        if (rc != 0) return false;
+        rc = -1;
+        runCapture(wmctrl, {QStringLiteral("-i"), QStringLiteral("-a"), id}, rc, 3000);
+        return rc == 0;
+    }
+
+    Q_INVOKABLE bool toggleWindowFullscreen(const QString &id) const {
+        if (!validWinId(id)) return false;
+        const QString wmctrl = QStandardPaths::findExecutable(QStringLiteral("wmctrl"));
+        if (wmctrl.isEmpty()) return false;
+        const bool was = windowIsFullscreen(id);
+        int rc = -1;
+        runCapture(wmctrl,
+                   {QStringLiteral("-i"), QStringLiteral("-r"), id,
+                    QStringLiteral("-b"),
+                    was ? QStringLiteral("remove,fullscreen")
+                        : QStringLiteral("add,fullscreen")},
+                   rc, 3000);
+        if (rc != 0) return was;
+        return windowIsFullscreen(id);
+    }
+
+    // Capas absolutas (spec 2026-12-14, R3): la ventana SofIA nunca
+    // queda en _NET_WM_STATE_BELOW al entrar a una capa (reproducido
+    // en intento 12 tras pkill+sofia-tv-home: Plasma pelado visible
+    // con la Shell escondida debajo).
+    Q_INVOKABLE bool clearWindowBelow(const QString &id) const {
+        if (!validWinId(id)) return false;
+        const QString wmctrl = QStandardPaths::findExecutable(QStringLiteral("wmctrl"));
+        if (wmctrl.isEmpty()) return false;
+        int rc = -1;
+        runCapture(wmctrl, {QStringLiteral("-i"), QStringLiteral("-r"), id,
+                            QStringLiteral("-b"), QStringLiteral("remove,below")},
+                   rc, 3000);
+        runCapture(wmctrl, {QStringLiteral("-i"), QStringLiteral("-a"), id}, rc, 3000);
+        return rc == 0;
+    }
+
+    Q_INVOKABLE bool raiseShellWindow() const {
+        const QString wmctrl = QStandardPaths::findExecutable(QStringLiteral("wmctrl"));
+        if (wmctrl.isEmpty()) return false;
+        int rc = -1;
+        const QString out = runCapture(wmctrl, {QStringLiteral("-l"), QStringLiteral("-G")}, rc, 3000);
+        if (rc != 0) return false;
+        const QString xprop = QStandardPaths::findExecutable(QStringLiteral("xprop"));
+        if (xprop.isEmpty()) return false;
+        // Root shell = largest window whose WM_CLASS is sofia-shell
+        // (wmctrl token 6 is the client hostname — same for ALL
+        // windows, including the Plasma desktop; filtering on it
+        // activates the desktop instead. Verified 2026-12-14.)
+        QString best; long bestArea = -1;
+        const QStringList lines = out.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        for (const QString &line : lines) {
+            const QStringList tok = line.trimmed().split(QChar(' '), Qt::SkipEmptyParts);
+            if (tok.size() < 7) continue;
+            const QString cls = runCapture(xprop, {QStringLiteral("-id"), tok.at(0),
+                                                   QStringLiteral("WM_CLASS")}, rc, 3000);
+            if (!cls.contains(QStringLiteral("sofia-shell"))) continue;
+            const long area = long(tok.at(4).toInt()) * long(tok.at(5).toInt());
+            if (area > bestArea) { bestArea = area; best = tok.at(0); }
+        }
+        if (best.isEmpty()) return false;
+        return clearWindowBelow(best);
+    }
+
 signals:
     void muteStateChanged();
     void wifiStateChanged();
     void fileSearchFinished(const QString &json);
     void iaContextChanged();
     void iaPresetChanged();
+    void iaPageRequestedChanged();
     void perfTierChanged();
     void gioAvailableChanged();
     void tvHomeChanged();
     void tvHomeRequestedChanged();
+    void homeModeChanged();
+    void themeChanged();
+    void welcomeSeenChanged();
+    void requestedHomeModeChanged();
+    void viewToastLabelChanged();
     void sofiaAiProposalFinished(const QString &json);
 
 private:
@@ -964,23 +1334,342 @@ private:
     int m_activeSeq = 0;
     QString m_iaContext;
     QString m_iaPreset;
+    bool m_iaPageRequested = false;
     QString m_perfTier = QStringLiteral("balanced");
     bool m_gioAvailable = false;
     bool m_wmctrlAvailable = false;
-    bool m_tvHome = true;
+    bool m_tvHome = false;
     bool m_tvHomeRequested = false;
+    QString m_homeMode;  // "" = undecided (first run)
+    QString m_theme = QStringLiteral("amanecer-sofia");
+    bool m_welcomeSeen = false;
+    QString m_requestedHomeMode;
+    QString m_viewToastLabel;
 
     static QString shellPrefPath() {
         return homeClean() + QStringLiteral("/.config/sofia/shell.json");
     }
 
-    static bool loadTvHomePref() {
+    static bool isHomeMode(const QString &m) {
+        return m == QStringLiteral("tv") || m == QStringLiteral("fusion")
+               || m == QStringLiteral("classic");
+    }
+
+    static bool isHexColor(const QString &s) {
+        static const QRegularExpression re(
+            QStringLiteral("^#[0-9A-Fa-f]{6}$"));
+        return re.match(s).hasMatch();
+    }
+
+    static QJsonObject readPrefObject() {
         QFile f(shellPrefPath());
-        if (!f.open(QIODevice::ReadOnly)) return true;  // default: TV home on
+        if (!f.open(QIODevice::ReadOnly)) return QJsonObject();
         const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-        if (!doc.isObject()) return true;
-        const QJsonValue v = doc.object().value(QStringLiteral("tvHome"));
-        return v.isBool() ? v.toBool() : true;
+        return doc.isObject() ? doc.object() : QJsonObject();
+    }
+
+    // Snapshot-then-write of the merged pref object (other keys,
+    // including a legacy tvHome, are preserved untouched). Atomic:
+    // write to a temp file in the same dir, fsync, rename over the
+    // pref (no truncation window; a crash mid-write keeps the old
+    // pref — verified failure class 2026-12-13, 0-byte shell.json).
+    bool writePrefObject(const QJsonObject &o) {
+        const QString path = shellPrefPath();
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QString snap;
+        if (QFileInfo::exists(path)) {
+            snap = path + QStringLiteral(".bak-")
+                   + QString::number(
+                         QDateTime::currentSecsSinceEpoch());
+            QFile::copy(path, snap);
+        }
+        const QString tmpPath = path + QStringLiteral(".tmp");
+        {
+            QFile f(tmpPath);
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                qWarning() << "sofia-pref: tmp open failed" << tmpPath;
+                return false;
+            }
+            if (f.write(QJsonDocument(o).toJson(QJsonDocument::Compact)) < 0) {
+                qWarning() << "sofia-pref: tmp write failed" << tmpPath;
+                f.close();
+                QFile::remove(tmpPath);
+                return false;
+            }
+            f.flush();
+            ::fsync(f.handle());
+            f.close();
+        }
+        // QFile::rename over an existing file fails on this live
+        // overlay (verified 2026-12-14: welcome prefs never landed
+        // on a fresh home; manual mv works). Remove-then-rename,
+        // restoring the snapshot if the rename still fails.
+        if (QFileInfo::exists(path) && !QFile::remove(path)) {
+            qWarning() << "sofia-pref: remove before rename failed" << path;
+            QFile::remove(tmpPath);
+            return false;
+        }
+        if (!QFile::rename(tmpPath, path)) {
+            qWarning() << "sofia-pref: rename failed" << tmpPath << "->" << path;
+            if (QFileInfo::exists(snap)) QFile::copy(snap, path);
+            QFile::remove(tmpPath);
+            return false;
+        }
+        return true;
+    }
+
+    void applyHomeMode(const QString &mode) {
+        const bool tv = (mode == QStringLiteral("tv"));
+        if (m_homeMode != mode) {
+            m_homeMode = mode;
+            emit homeModeChanged();
+        }
+        if (m_tvHome != tv) {
+            m_tvHome = tv;
+            emit tvHomeChanged();
+        }
+        // Capas absolutas: plasmashell runs ONLY in classic (the
+        // modewatch enforces it too; toggling here makes mode
+        // switches immediate instead of waiting for its poll).
+        QProcess::startDetached(QStringLiteral("systemctl"),
+            {QStringLiteral("--user"),
+             mode == QStringLiteral("classic")
+                 ? QStringLiteral("start") : QStringLiteral("stop"),
+             QStringLiteral("plasma-plasmashell.service")});
+    }
+
+    // Pref load + SS5/SS12.1 migration (runs in the constructor):
+    //   homeMode present            -> use it as-is
+    //   legacy tvHome, no homeMode  -> tv/classic + theme default +
+    //                                  synthetic welcomeSeen, persisted
+    //                                  now (that user already decided
+    //                                  with the old toggle: never nag)
+    //   neither                     -> undecided (""), theme token
+    //                                  default only; the welcome shows
+    //                                  on first entry and writes prefs
+    void loadHomePrefs() {
+        const QJsonObject o = readPrefObject();
+        const QString savedTheme = o.value(QStringLiteral("theme")).toString();
+        if (isHexColor(savedTheme) || !savedTheme.isEmpty())
+            m_theme = savedTheme.isEmpty()
+                          ? QStringLiteral("amanecer-sofia")
+                          : savedTheme;
+        m_welcomeSeen = o.value(QStringLiteral("welcomeSeen")).toBool(false);
+        const QString savedMode = o.value(QStringLiteral("homeMode")).toString();
+        if (isHomeMode(savedMode)) {
+            m_homeMode = savedMode;
+            m_tvHome = (savedMode == QStringLiteral("tv"));
+            return;
+        }
+        const QJsonValue legacy = o.value(QStringLiteral("tvHome"));
+        if (legacy.isBool()) {
+            const QString mode = legacy.toBool() ? QStringLiteral("tv")
+                                                 : QStringLiteral("classic");
+            QJsonObject merged = o;
+            merged.insert(QStringLiteral("homeMode"), mode);
+            if (merged.value(QStringLiteral("theme")).toString().isEmpty())
+                merged.insert(QStringLiteral("theme"),
+                              QStringLiteral("amanecer-sofia"));
+            merged.insert(QStringLiteral("welcomeSeen"), true);
+            writePrefObject(merged);
+            m_homeMode = mode;
+            m_tvHome = legacy.toBool();
+            m_welcomeSeen = true;
+            if (o.value(QStringLiteral("theme")).toString().isEmpty())
+                m_theme = QStringLiteral("amanecer-sofia");
+            qDebug() << "sofia-shell: migrated tvHome pref to homeMode"
+                     << m_homeMode;
+            return;
+        }
+        m_homeMode.clear();
+        m_tvHome = false;
+    }
+
+    // Builtin first-class dirs, then user packs (user id wins over a
+    // builtin with the same id, like XDG precedence in spirit).
+    static QMap<QString, QString> collectThemeDirs() {
+        QMap<QString, QString> byId;
+        const QStringList roots = {
+            QStringLiteral("/usr/share/sofia/themes"),
+            QDir::homePath() + QStringLiteral("/.local/share/sofia/themes")};
+        for (const QString &rootDir : roots) {
+            const QFileInfoList dirs = QDir(rootDir).entryInfoList(
+                QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+            for (const QFileInfo &di : dirs) {
+                if (QFileInfo::exists(di.absoluteFilePath()
+                                      + QStringLiteral("/manifest.json")))
+                    byId.insert(di.fileName(), di.absoluteFilePath());
+            }
+        }
+        return byId;
+    }
+
+    static bool readThemePack(const QString &dir, const QString &expectId,
+                              QJsonObject *manifest, QString *outDir) {
+        QFile f(dir + QStringLiteral("/manifest.json"));
+        if (!f.open(QIODevice::ReadOnly)) return false;
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+        if (!doc.isObject()) return false;
+        const QJsonObject m = doc.object();
+        const QString id = m.value(QStringLiteral("id")).toString();
+        if (id != expectId) return false;
+        static const QRegularExpression slug(
+            QStringLiteral("^[a-z0-9][a-z0-9-]*$"));
+        if (!slug.match(id).hasMatch()) return false;
+        for (const char *k : {"name_es", "author", "version"}) {
+            if (m.value(QString::fromLatin1(k)).toString().trimmed().isEmpty())
+                return false;
+        }
+        const QString shape = m.value(QStringLiteral("iconShape")).toString();
+        if (shape != QStringLiteral("squircle")
+            && shape != QStringLiteral("circle")
+            && shape != QStringLiteral("square"))
+            return false;
+        const QString dock = m.value(QStringLiteral("dockStyle")).toString();
+        if (dock != QStringLiteral("glass")
+            && dock != QStringLiteral("solid")
+            && dock != QStringLiteral("floating"))
+            return false;
+        const QJsonArray stops = m.value(QStringLiteral("shelfStops")).toArray();
+        if (stops.size() != 3) return false;
+        for (const QJsonValue &s : stops)
+            if (!isHexColor(s.toString())) return false;
+        const double wo = m.value(QStringLiteral("widgetOpacity")).toDouble(-1);
+        if (wo < 0.0 || wo > 1.0) return false;
+        const double rs = m.value(QStringLiteral("radiusScale")).toDouble(-1);
+        if (rs < 0.8 || rs > 1.2) return false;
+        const QJsonValue acc = m.value(QStringLiteral("accentSeed"));
+        if (!acc.isNull() && !acc.isUndefined() && !isHexColor(acc.toString()))
+            return false;
+        const QJsonValue wp = m.value(QStringLiteral("wallpaper"));
+        if (!wp.isNull() && !wp.isUndefined()) {
+            const QString w = wp.toString();
+            if (w.startsWith(QLatin1Char('/'))
+                || w.split(QLatin1Char('/')).contains(QStringLiteral("..")))
+                return false;
+        }
+        if (manifest) *manifest = m;
+        if (outDir) *outDir = dir;
+        return true;
+    }
+
+    bool themeExists(const QString &id) const {
+        if (id.isEmpty()) return false;
+        QMap<QString, QString> dirs = collectThemeDirs();
+        if (!dirs.contains(id)) return false;
+        QJsonObject m;
+        return readThemePack(dirs.value(id), id, &m, nullptr);
+    }
+
+    static QJsonObject tokensForManifest(const QJsonObject &m,
+                                         const QString &dir,
+                                         const QString &id,
+                                         bool useSavedAccent) {
+        QJsonObject t;
+        const QJsonArray stops = m.value(QStringLiteral("shelfStops")).toArray();
+        QString accent = m.value(QStringLiteral("accentSeed")).toString();
+        if (useSavedAccent) {
+            const QString saved =
+                readPrefObject().value(QStringLiteral("accent")).toString();
+            if (isHexColor(saved)) accent = saved;
+        }
+        if (!isHexColor(accent) && stops.size() > 0)
+            accent = stops.at(0).toString();
+        if (!isHexColor(accent)) accent = QStringLiteral("#388CF8");
+        const QString accent2 = stops.size() > 1
+                                    ? stops.at(1).toString()
+                                    : accent;
+        QString shape = m.value(QStringLiteral("iconShape")).toString();
+        QString dockStyle = m.value(QStringLiteral("dockStyle")).toString();
+        double widgetOpacity = m.value(QStringLiteral("widgetOpacity")).toDouble(0.88);
+        if (useSavedAccent) {
+            // Personalizar overrides (saved pref wins over the pack):
+            // iconShape radio + dock/barra style radio.
+            const QJsonObject prefs = readPrefObject();
+            const QString shapeOv = prefs.value(QStringLiteral("iconShape")).toString();
+            if (shapeOv == QStringLiteral("squircle")
+                || shapeOv == QStringLiteral("circle")
+                || shapeOv == QStringLiteral("square"))
+                shape = shapeOv;
+            const QString dockOv = prefs.value(QStringLiteral("dockStyle")).toString();
+            if (dockOv == QStringLiteral("glass") || dockOv == QStringLiteral("solid"))
+                dockStyle = dockOv;
+            else if (dockOv == QStringLiteral("transparent")) {
+                dockStyle = QStringLiteral("glass");
+                widgetOpacity = 0.35;
+            }
+        }
+        const double rs = m.value(QStringLiteral("radiusScale")).toDouble(1.0);
+        double factor = 0.27;
+        if (shape == QStringLiteral("circle")) factor = 0.50;
+        else if (shape == QStringLiteral("square")) factor = 0.14;
+        QString wallpaper;
+        const QString wp = m.value(QStringLiteral("wallpaper")).toString();
+        if (!wp.isEmpty()
+            && QFileInfo::exists(dir + QLatin1Char('/') + wp))
+            wallpaper = dir + QLatin1Char('/') + wp;
+        t.insert(QStringLiteral("id"), id);
+        t.insert(QStringLiteral("name_es"),
+                 m.value(QStringLiteral("name_es")).toString());
+        t.insert(QStringLiteral("author"),
+                 m.value(QStringLiteral("author")).toString());
+        t.insert(QStringLiteral("version"),
+                 m.value(QStringLiteral("version")).toString());
+        t.insert(QStringLiteral("description_es"),
+                 m.value(QStringLiteral("description_es")).toString());
+        t.insert(QStringLiteral("accent"), accent);
+        t.insert(QStringLiteral("accent2"), accent2);
+        t.insert(QStringLiteral("accentSeed"),
+                 m.value(QStringLiteral("accentSeed")).toString());
+        t.insert(QStringLiteral("shelfStops"), stops);
+        t.insert(QStringLiteral("iconShape"), shape);
+        t.insert(QStringLiteral("iconRadiusFactor"), factor * rs);
+        t.insert(QStringLiteral("iconTint"),
+                 m.value(QStringLiteral("iconTint")).toString());
+        t.insert(QStringLiteral("dockStyle"), dockStyle);
+        t.insert(QStringLiteral("widgetOpacity"), widgetOpacity);
+        t.insert(QStringLiteral("radiusScale"), rs);
+        t.insert(QStringLiteral("fontScale"),
+                 m.value(QStringLiteral("fontScale")).toDouble(1.0));
+        t.insert(QStringLiteral("wallpaper"), wallpaper);
+        t.insert(QStringLiteral("fallback"), false);
+        return t;
+    }
+
+    QJsonObject tokensForId(const QString &id, bool useSavedAccent) const {
+        QMap<QString, QString> dirs = collectThemeDirs();
+        QJsonObject m;
+        QString dir;
+        if (dirs.contains(id) && readThemePack(dirs.value(id), id, &m, &dir))
+            return tokensForManifest(m, dir, id, useSavedAccent);
+        const QString def = QStringLiteral("amanecer-sofia");
+        QJsonObject t;
+        if (dirs.contains(def)
+            && readThemePack(dirs.value(def), def, &m, &dir)) {
+            t = tokensForManifest(m, dir, def, useSavedAccent);
+        } else {
+            // Last resort when no pack is readable (host probe): the
+            // builtin brand tokens, so painting never breaks.
+            t.insert(QStringLiteral("id"), def);
+            t.insert(QStringLiteral("name_es"),
+                     QStringLiteral("Amanecer SofIA"));
+            t.insert(QStringLiteral("accent"), QStringLiteral("#388CF8"));
+            t.insert(QStringLiteral("accent2"), QStringLiteral("#7A3FF2"));
+            t.insert(QStringLiteral("shelfStops"),
+                     QJsonArray{QStringLiteral("#388CF8"),
+                                QStringLiteral("#7A3FF2"),
+                                QStringLiteral("#FF5F9E")});
+            t.insert(QStringLiteral("iconShape"),
+                     QStringLiteral("squircle"));
+            t.insert(QStringLiteral("iconRadiusFactor"), 0.27);
+            t.insert(QStringLiteral("dockStyle"), QStringLiteral("glass"));
+            t.insert(QStringLiteral("widgetOpacity"), 0.88);
+            t.insert(QStringLiteral("radiusScale"), 1.0);
+            t.insert(QStringLiteral("fontScale"), 1.0);
+            t.insert(QStringLiteral("wallpaper"), QString());
+        }
+        t.insert(QStringLiteral("fallback"), true);
+        return t;
     }
 
     static QString jsonCompact(const QJsonDocument &doc) {
@@ -1333,7 +2022,9 @@ int main(int argc, char *argv[]) {
     QString qmlPath = QStringLiteral("/usr/share/sofia/shell/main.qml");
     QString iaContextArg;
     QString iaPresetArg;
+    bool iaPageArg = false;
     bool tvHomeArg = false;
+    QString requestedModeArg;  // tv|fusion|classic, mirrors --*-home flags
     // Task 12 CLI: --ia-context=<path> | --ia-preset=<text> |
     // --ia-file=<path> (context=its dir, preset="Resume y sugiere
     // acciones para: <path>"). A bare non-option arg1 stays the QML
@@ -1362,17 +2053,38 @@ int main(int argc, char *argv[]) {
             const QString f = QString::fromLocal8Bit(argv[++i]);
             iaContextArg = QFileInfo(f).absolutePath();
             iaPresetArg = QStringLiteral("Resume y sugiere acciones para: ") + f;
+        } else if (a == QStringLiteral("--ia-page")) {
+            iaPageArg = true;
         } else if (a == QStringLiteral("--tv-home")) {
             tvHomeArg = true;
+            requestedModeArg = QStringLiteral("tv");
+        } else if (a == QStringLiteral("--fusion-home")) {
+            requestedModeArg = QStringLiteral("fusion");
+        } else if (a == QStringLiteral("--classic-home")) {
+            requestedModeArg = QStringLiteral("classic");
         } else if (!a.startsWith(QLatin1Char('-'))) {
             qmlPath = a;
         }
     }
     bridge.setIaContext(iaContextArg);
     bridge.setIaPreset(iaPresetArg);
+    bridge.setIaPageRequested(iaPageArg);
     bridge.setTvHomeRequested(tvHomeArg);
-    if (tvHomeArg && !bridge.tvHome()) {
-        qDebug() << "sofia-shell: --tv-home but pref tvHome=false, exiting";
+    bridge.setRequestedHomeMode(requestedModeArg);
+    // Autostart gating (SS5/SS12.5): an explicit mode flag wins over
+    // the saved pref; "classic" never launches the shell; a flag that
+    // contradicts a saved homeMode exits before any window (this is
+    // the old --tv-home + tvHome=false exit, generalized). Undecided
+    // prefs (first run) never exit here: the welcome decides.
+    if (requestedModeArg == QStringLiteral("classic")) {
+        qDebug() << "sofia-shell: --classic-home requested, exiting";
+        return 0;
+    }
+    if (!requestedModeArg.isEmpty() && !bridge.homeMode().isEmpty()
+        && requestedModeArg != bridge.homeMode()) {
+        qDebug() << "sofia-shell: --" << requestedModeArg
+                 << "-home but saved homeMode is" << bridge.homeMode()
+                 << ", exiting";
         return 0;
     }
     engine.load(QUrl::fromLocalFile(qmlPath));

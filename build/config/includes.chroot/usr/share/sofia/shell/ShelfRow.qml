@@ -11,6 +11,10 @@ Item {
     property string tier: "balanced"
     property bool tvMode: false
     property bool active: false
+    // Theme tokens forwarded to FocusCard (fusion themes SS11.7).
+    property color themeAccent: "#6AA6FF"
+    property real radiusScale: 1.0
+    property real iconRadiusFactor: 0.27
     property alias currentIndex: shelfList.currentIndex
     property alias currentItem: shelfList.currentItem
     property alias listView: shelfList
@@ -77,6 +81,9 @@ Item {
                 focused: shelfRoot.active && ListView.isCurrentItem
                 tier: shelfRoot.tier
                 tvMode: shelfRoot.tvMode
+                radiusScale: shelfRoot.radiusScale
+                iconRadiusFactor: shelfRoot.iconRadiusFactor
+                accentRing: shelfRoot.themeAccent
                 onHovered: {
                     shelfList.currentIndex = index;
                     shelfRoot.appHovered(index);

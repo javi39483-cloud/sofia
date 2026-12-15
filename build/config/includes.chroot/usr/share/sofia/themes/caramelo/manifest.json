@@ -1,0 +1,16 @@
+{
+  "id": "caramelo",
+  "name_es": "Caramelo",
+  "author": "SofIA",
+  "version": "1.0",
+  "description_es": "Rosa suave pastel, iconos redondos y dock flotante.",
+  "wallpaper": "wallpaper.jpg",
+  "accentSeed": "#FF6B9D",
+  "iconShape": "circle",
+  "iconTint": null,
+  "dockStyle": "floating",
+  "widgetOpacity": 0.9,
+  "shelfStops": ["#FF8FB0", "#FF6B9D", "#FF8A3D"],
+  "radiusScale": 1.1,
+  "fontScale": 1.0
+}

@@ -8,6 +8,9 @@ for _b in /usr/bin/kdialog /usr/bin/openbox /usr/bin/Xorg /usr/bin/dbus-run-sess
     test -x "$_b" || { echo "E: 0970-genesis-install-wizard: required binary missing: $_b" >&2; exit 1; }
 done
 chmod 755 /usr/local/bin/genesis-firstboot
+chmod 755 /usr/local/bin/sofia-modewatch
+chmod 755 /usr/local/bin/sofia-echo-prep
+chmod 755 /usr/local/bin/sofia-analisis
 chmod 644 /etc/systemd/system/genesis-install-wizard.service
 chmod 644 /etc/systemd/system/sddm.service.d/genesis-install.conf
 chmod 644 /etc/sddm.conf.d/genesis.conf

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SofIA modo escritorio
+Comment=Mantiene plasmashell solo en Escritorio clasico (capas absolutas)
+Exec=/usr/local/bin/sofia-modewatch
+X-GNOME-Autostart-enabled=true
+Hidden=false
+Terminal=false
+OnlyShowIn=KDE;
+Categories=System;

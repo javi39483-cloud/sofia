@@ -5,3 +5,6 @@ Desktop_1_name=Escritorio 1
 Desktop_2_name=Escritorio 2
 Desktop_3_name=Escritorio 3
 Desktop_4_name=Escritorio 4
+
+[Compositing]
+Backend=XRender

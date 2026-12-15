@@ -7,7 +7,9 @@ performed=/usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/conta
 [PlasmaViews][Panel 2]
 floating=1
 opacityMode=2
+visibility=2
 [PlasmaViews][Panel 2][Defaults]
 floating=1
 opacityMode=2
 thickness=48
+visibility=2

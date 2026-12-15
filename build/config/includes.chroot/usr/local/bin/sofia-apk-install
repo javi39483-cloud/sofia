@@ -55,9 +55,12 @@ case "$ARG" in
   *) APK="$ARG" ;;
 esac
 [ -f "$APK" ] || { say_error "No existe el archivo:\n$APK"; exit 1; }
-case "$APK" in
-  *.apk|*.APK) : ;;
-  *) say_error "El archivo no es un paquete Android (.apk):\n$APK"; exit 1 ;;
+LOWER_APK=$(printf '%s' "$APK" | tr '[:upper:]' '[:lower:]')
+IS_BUNDLE=0
+case "$LOWER_APK" in
+  *.apk) : ;;
+  *.apks|*.apkm|*.xapk) IS_BUNDLE=1 ;;
+  *) say_error "El archivo no es un paquete Android (.apk/.apks/.apkm/.xapk):\n$APK"; exit 1 ;;
 esac
 
 command -v waydroid >/dev/null 2>&1 || {
@@ -94,16 +97,31 @@ if [ ! -f /var/lib/waydroid/waydroid.cfg ]; then
 
   INITLOG="$LOGDIR/sofia-apk-init.log"
   : > "$INITLOG"
+  # Space guard (found live 2026-12-12): on a live USB the rootfs
+  # overlay is a RAM tmpfs (~half of guest RAM); extracting the
+  # ~1.8 GB system image there can hit ENOSPC ("No space left on
+  # device" mid-init). If /var/lib/waydroid has <4 GB free but
+  # $HOME (persistence, real disk) has >5 GB, put the images on
+  # $HOME/waydroid/images via init's -i flag instead.
+  INIT_IMAGES_ARG=""
+  VFREE=$(df -Pk /var/lib/waydroid 2>/dev/null | awk 'NR==2{print $4}')
+  HFREE=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2{print $4}')
+  if [ -n "${VFREE:-}" ] && [ -n "${HFREE:-}" ] \
+     && [ "$VFREE" -lt 4194304 ] && [ "$HFREE" -gt 5242880 ]; then
+    mkdir -p "$HOME/waydroid/images" 2>/dev/null || true
+    INIT_IMAGES_ARG="-i $HOME/waydroid/images"
+    echo "sofia-apk-install: low space on /var/lib/waydroid (${VFREE}K free); images go to $HOME/waydroid/images (${HFREE}K free)" >> "$LOG"
+  fi
   # Root is required for init; prefer passwordless sudo (live
   # session), then pkexec, then waydroid's own GTK client.
   if [ "$(id -u)" = "0" ]; then
-    waydroid init >> "$INITLOG" 2>&1 &
+    waydroid init $INIT_IMAGES_ARG >> "$INITLOG" 2>&1 &
   elif sudo -n true 2>/dev/null; then
-    sudo -n waydroid init >> "$INITLOG" 2>&1 &
+    sudo -n waydroid init $INIT_IMAGES_ARG >> "$INITLOG" 2>&1 &
   elif command -v pkexec >/dev/null 2>&1; then
-    pkexec waydroid init >> "$INITLOG" 2>&1 &
+    pkexec waydroid init $INIT_IMAGES_ARG >> "$INITLOG" 2>&1 &
   else
-    waydroid init --client >> "$INITLOG" 2>&1 &
+    waydroid init --client $INIT_IMAGES_ARG >> "$INITLOG" 2>&1 &
   fi
   INITPID=$!
 
@@ -152,7 +170,7 @@ if ! /usr/local/bin/sofia-waydroid-start >> "$LOG" 2>&1; then
   exit 1
 fi
 
-# --- Install the APK --------------------------------------------------
+# --- Install the APK (or bundle: base + splits together) --------------
 echo "sofia-apk-install: installing $APK" >> "$LOG"
 if have_kdialog && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
   kdialog --title "$TITLE" --passivepopup "Instalando $(basename "$APK") en Waydroid..." 5 2>/dev/null || true
@@ -160,7 +178,74 @@ fi
 INSTALLLOG="$LOGDIR/sofia-apk-install-run.log"
 BEFORE=$(waydroid app list 2>/dev/null | grep -c "^packageName:")
 echo "sofia-apk-install: app list packages before install: $BEFORE" >> "$LOG"
-if ! waydroid app install "$APK" > "$INSTALLLOG" 2>&1; then
+if [ "$IS_BUNDLE" = "1" ]; then
+  # Bundle (.apks/.apkm/.xapk zip): extract the .apk entries flat
+  # (base.apk + split_config.*.apk) and install them together via
+  # the pm session API (install-create/write/commit) staging files
+  # through the same host-visible waydroid_tmp dir that
+  # `waydroid app install` uses (container /data/waydroid_tmp).
+  BUNDLE_TMPD=$(mktemp -d "${TMPDIR:-/tmp}/sofia-bundle.XXXXXX")
+  trap 'rm -rf "$BUNDLE_TMPD"' EXIT
+  python3 - "$APK" "$BUNDLE_TMPD" <<'PYEOF'
+import os, sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+try:
+    z = zipfile.ZipFile(src)
+except Exception as e:
+    print("bad zip:", e)
+    sys.exit(1)
+count = 0
+for info in z.infolist():
+    if info.is_dir():
+        continue
+    parts = [p for p in info.filename.replace("\\", "/").split("/") if p not in ("", ".")]
+    if not parts or ".." in parts:
+        continue
+    if not parts[-1].lower().endswith(".apk"):
+        continue
+    data = z.read(info)
+    with open(os.path.join(dst, parts[-1]), "wb") as f:
+        f.write(data)
+    count += 1
+sys.exit(0 if count else 1)
+PYEOF
+  EXTRACT_RC=$?
+  if [ "$EXTRACT_RC" != "0" ] || [ ! -f "$BUNDLE_TMPD/base.apk" ]; then
+    say_error "El paquete bundle no es válido (falta base.apk o no es un zip Android):\n$(basename "$APK")"
+    exit 1
+  fi
+  STAGE_DIR="$HOME/.local/share/waydroid/data/waydroid_tmp"
+  mkdir -p "$STAGE_DIR" 2>/dev/null || true
+  BUNDLE_OK=1
+  SID=$(waydroid shell pm install-create -r 2>/dev/null | grep -oE '[0-9]+' | tail -n 1)
+  echo "sofia-apk-install: bundle install session=$SID" >> "$LOG"
+  if [ -n "$SID" ]; then
+    for f in "$BUNDLE_TMPD"/*.apk; do
+      [ -f "$f" ] || continue
+      bn=$(basename "$f")
+      cp "$f" "$STAGE_DIR/$bn" 2>>"$LOG" || BUNDLE_OK=0
+      waydroid shell pm install-write "$SID" "$bn" "/data/waydroid_tmp/$bn" >>"$INSTALLLOG" 2>&1 || BUNDLE_OK=0
+      rm -f "$STAGE_DIR/$bn"
+    done
+    if [ "$BUNDLE_OK" = "1" ]; then
+      waydroid shell pm install-commit "$SID" > "$INSTALLLOG" 2>&1 || BUNDLE_OK=0
+      grep -qi success "$INSTALLLOG" || BUNDLE_OK=0
+    else
+      waydroid shell pm install-abandon "$SID" >/dev/null 2>&1 || true
+    fi
+    rm -f "$STAGE_DIR"/*.apk 2>/dev/null || true
+  else
+    BUNDLE_OK=0
+  fi
+  if [ "$BUNDLE_OK" != "1" ]; then
+    # Fallback: base-only install (split-dependent apps will fail
+    # the app-list verification below instead of fake success).
+    echo "sofia-apk-install: install-multiple failed, falling back to base-only install" >> "$LOG"
+    waydroid app install "$BUNDLE_TMPD/base.apk" > "$INSTALLLOG" 2>&1 || true
+  fi
+  rm -rf "$BUNDLE_TMPD"
+  trap - EXIT
+elif ! waydroid app install "$APK" > "$INSTALLLOG" 2>&1; then
   say_error "Waydroid no pudo instalar el paquete:\n$(basename "$APK")\n\n$(tail -n 5 "$INSTALLLOG" 2>/dev/null)\nRegistro completo:\n$INSTALLLOG"
   exit 1
 fi

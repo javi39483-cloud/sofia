@@ -60,3 +60,9 @@ libreoffice-impress
 weston
 pipewire
 pipewire-pulse
+adb
+fastboot
+make
+unzip
+git
+poppler-utils

@@ -18,8 +18,21 @@ Window {
     x: Screen.width / 2 - width / 2
     y: Screen.height / 2 - height / 2
     color: "transparent"
-    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+    // No WindowStaysOnTopHint (attempt 5, fullscreen persistence):
+    // the ABOVE layer kept the Shell over every app even with the
+    // FullScreen state dropped (verified live 2026-12-13: removing
+    // ABOVE/STAYS_ON_TOP let the app cover the full-geometry Shell).
+    // Fullscreen prominence comes from the FullScreen state itself.
+    flags: Qt.FramelessWindowHint
     title: "SofIA"
+    // Capas absolutas: cerrar la Shell en tv/fusion dejaria la
+    // pantalla negra (plasmashell no corre en esos modos).
+    // Cerrar = pasar a Clasico (arranca Plasma, la Shell se oculta).
+    onClosing: {
+        close.accepted = false;
+        if (root.tvMode || root.homeModePref !== "classic")
+            root.applyHomeModeUI("classic", true);
+    }
 
     property var allApps: []
     property var filtered: []
@@ -80,6 +93,55 @@ Window {
     property string homeStorageText: "Sin datos de disco"
     property real homeStorageRatio: 0
     property bool tvHomePref: true
+    // ---- Fusion home + themes (DESIGN SS5/SS11/SS12) ----
+    // homeModePref is "" while undecided (first run: the welcome
+    // shows once and writes homeMode+theme+welcomeSeen atomically).
+    property string homeModePref: ""
+    property string viewToastText: ""
+    property bool phoneFullscreen: false
+    property string focusedForeignId: ""
+    property bool pseudoFullscreen: false
+    property string pseudoForId: ""
+    property int persThemeIdx: 0
+    property string themeBeforePreview: ""
+    property string persIconShape: "squircle"
+    property string persDockStyle: "glass"
+    property string persIconSize: "medium"
+    property real iconScaleFactor: 1.0
+    property bool persWidgetsClock: true
+    property bool persWidgetsStorage: true
+    property bool persWidgetsMedia: true
+    property var persWallpapers: []
+    property string persWallpaperPath: ""
+    property string persWallpaperPreview: ""
+    property string persAccentPreview: ""
+    property var _knownWinIds: ({})
+    property bool _winBaselineDone: false
+    property string _pendingWinId: ""
+    property string themePrefId: "amanecer-sofia"
+    property string themeNamePref: "Amanecer SofIA"
+    property bool welcomeSeenPref: false
+    property bool welcomeVisible: false
+    property bool welcomeFirstRun: true
+    property var themesList: []
+    property var appliedThemeTokens: ({})
+    property color themeAccent: "#388CF8"
+    property color themeAccent2: "#7A3FF2"
+    property var themeShelfStops: ["#388CF8", "#7A3FF2", "#FF5F9E"]
+    property real themeRadiusFactor: 0.27
+    property string themeDockStyle: "glass"
+    property real themeWidgetOpacity: 0.88
+    property real themeRadiusScale: 1.0
+    property real themeFontScale: 1.0
+    property string themeWallpaperPath: ""
+    property bool controlCenterVisible: false
+    property var inicioAppsComputed: []
+    property var inicioShortcuts: [
+        { id: "inicio-desk", name: "Escritorio", name_es: "Escritorio", icon: "folder" },
+        { id: "inicio-ejec", name: "Ejecución", name_es: "Ejecución", icon: "system-run" },
+        { id: "inicio-quick", name: "Panel rápido", name_es: "Panel rápido", icon: "preferences-system" },
+        { id: "inicio-ia", name: "Crear con SofIA", name_es: "Crear con SofIA", icon: "" }
+    ]
 
     readonly property color sofiaBlue: "#388CF8"
     readonly property color sofiaViolet: "#7A3FF2"
@@ -110,6 +172,352 @@ Window {
         onTriggered: root.refreshClock()
     }
 
+    // ---- Fusion home theme tokens (bridge getThemeTokens) ----
+    // Preview (welcome/gallery hover) only repaints tokens; nothing
+    // persists until applyThemeId/applyWelcomePrefs writes shell.json
+    // in the bridge (with its snapshot). Cancelling a reopened
+    // welcome restores appliedThemeTokens.
+    function applyThemeTokens(t) {
+        if (!t) return;
+        if (t.accent) themeAccent = t.accent;
+        if (t.accent2) themeAccent2 = t.accent2;
+        if (t.shelfStops && t.shelfStops.length === 3) themeShelfStops = t.shelfStops;
+        if (typeof t.iconRadiusFactor === "number") themeRadiusFactor = t.iconRadiusFactor;
+        if (t.dockStyle) themeDockStyle = t.dockStyle;
+        if (typeof t.widgetOpacity === "number") themeWidgetOpacity = t.widgetOpacity;
+        if (typeof t.radiusScale === "number") themeRadiusScale = t.radiusScale;
+        if (typeof t.fontScale === "number") themeFontScale = t.fontScale;
+        if (typeof t.wallpaper === "string") themeWallpaperPath = t.wallpaper;
+        if (t.id) themePrefId = t.id;
+        if (t.name_es) themeNamePref = t.name_es;
+        glowTint = themeAccent;
+    }
+
+    function loadThemeTokens() {
+        if (typeof bridge === "undefined" || !bridge
+            || typeof bridge.getThemeTokens !== "function") return;
+        try {
+            var tok = JSON.parse(bridge.getThemeTokens());
+            appliedThemeTokens = tok;
+            applyThemeTokens(tok);
+        } catch (e) { }
+    }
+
+    function refreshThemesList() {
+        if (typeof bridge === "undefined" || !bridge
+            || typeof bridge.listThemes !== "function") return;
+        try { themesList = JSON.parse(bridge.listThemes()); }
+        catch (e) { themesList = []; }
+    }
+
+    function restoreAppliedTheme() {
+        if (appliedThemeTokens && appliedThemeTokens.id)
+            applyThemeTokens(appliedThemeTokens);
+    }
+
+    function applyThemeId(theme) {
+        if (!theme || !theme.id) return false;
+        var ok = true;
+        if (typeof bridge !== "undefined" && bridge
+            && typeof bridge.setThemePref === "function")
+            ok = bridge.setThemePref(theme.id);
+        if (ok) {
+            loadThemeTokens();
+            refreshThemesList();
+            statusLine.text = "Tema aplicado: " + themeNamePref;
+        }
+        return ok;
+    }
+
+    function homeModeLabel(mode) {
+        if (mode === "tv") return "Modo TV";
+        if (mode === "fusion") return "Inicio";
+        if (mode === "classic") return "Escritorio clásico";
+        return "Sin elegir todavía";
+    }
+
+    // Respected config (user addition 2026-12-13): shell.json
+    // homeMode is the single source of truth. Only explicit user
+    // actions write it (welcome, Panel rápido selector, this quick
+    // cycle, or the Ctrl+Alt+V helper). Launches/closes/fullscreen
+    // toggles never touch the pref. External writes (helper) are
+    // picked up by prefPollTimer and applied here; apps keep
+    // running across mode switches (Ejecución windows stay).
+    function applyHomeModeUI(mode, writePref) {
+        if (writePref) {
+            var ok = true;
+            if (typeof bridge !== "undefined" && bridge
+                    && typeof bridge.setHomeModePref === "function")
+                ok = bridge.setHomeModePref(mode);
+            if (!ok) {
+                statusLine.text = "No se pudo guardar la vista.";
+                return;
+            }
+        }
+        homeModePref = mode;
+        tvHomePref = (mode === "tv");
+        if (mode === "tv") {
+            page = "apps";
+            if (!tvMode) toggleTv(); else enterHomeFullscreen();
+        } else if (mode === "fusion") {
+            page = "inicio";
+            if (!tvMode) toggleTv(); else enterHomeFullscreen();
+        } else if (tvMode) {
+            // Classic is the desktop itself: the Shell withdraws
+            // completely (no window over Plasma). Re-entry via
+            // Cambiar vista / Ctrl+Alt+V / fresh launch.
+            tvMode = false;
+            root.hide();
+        }
+        showViewToast(mode);
+    }
+
+    function cycleHomeMode() {
+        var cur = homeModePref;
+        if (cur !== "tv" && cur !== "fusion" && cur !== "classic")
+            cur = (tvMode && page === "apps") ? "tv" : (tvMode ? "fusion" : "classic");
+        var nxt = cur === "tv" ? "fusion" : (cur === "fusion" ? "classic" : "tv");
+        applyHomeModeUI(nxt, true);
+    }
+
+    function showViewToast(mode) {
+        var label = mode === "tv" ? "Pantalla TV"
+            : (mode === "fusion" ? "Pantalla Hogar" : "Escritorio clásico");
+        viewToastText = label;
+        statusLine.text = label;
+        viewToastTimer.restart();
+    }
+
+    Timer {
+        id: viewToastTimer
+        interval: 1500; repeat: false
+        onTriggered: {
+            viewToastText = "";
+            statusLine.text = root.filtered.length + " de " + root.allApps.length + " aplicaciones";
+        }
+    }
+
+    Timer {
+        id: prefPollTimer
+        interval: 1000; running: true; repeat: true
+        onTriggered: {
+            if (typeof bridge === "undefined" || !bridge) return;
+            // R2: keep the bar over the Plasma panel rect while a
+            // fullscreen layer is showing (KWin clamps on map).
+            if (root.tvMode) {
+                root.setGeometry(0, 0, Screen.width, Screen.height);
+                bottomBar.show();
+                bottomBar.setGeometry(0, Screen.height - 56, Screen.width, 56);
+                bottomBar.raise();
+            }
+            if (!root.welcomeVisible && typeof bridge.readHomeMode === "function") {
+                var m = bridge.readHomeMode();
+                if (m !== "" && m !== root.homeModePref)
+                    root.applyHomeModeUI(m, false);
+            }
+            // Focused-foreign tracking for the top strip + phone
+            // label: follow _NET_ACTIVE_WINDOW while an app is in
+            // front. Sticky: when the active window is one of our
+            // own (main/bar/strip — excluded from runningWindows)
+            // keep the previous foreign window while it is still
+            // running and not minimized, instead of flickering off.
+            if (root.tvMode && !root.active
+                    && typeof bridge.activeWindowId === "function") {
+                var aid = bridge.activeWindowId();
+                var fw = aid !== "" ? root.runningWindowById(aid) : null;
+                if (fw !== null) {
+                    root.focusedForeignId = aid;
+                } else {
+                    var prev = root.focusedForeignId !== ""
+                        ? root.runningWindowById(root.focusedForeignId) : null;
+                    if (prev === null || prev.minimized)
+                        root.focusedForeignId = "";
+                }
+                var pfId = fw !== null ? aid : root.focusedForeignId;
+                if (root.pseudoForId !== pfId) {
+                    root.pseudoForId = pfId;
+                    root.pseudoFullscreen = false;
+                }
+                root.phoneFullscreen = bridge.windowIsFullscreen(pfId)
+                    || root.pseudoFullscreen;
+            } else if (root.active) {
+                root.focusedForeignId = "";
+                root.phoneFullscreen = false;
+            }
+        }
+    }
+
+    function runningWindowById(id) {
+        // Numeric compare too: wmctrl zero-pads ids (0x02c00010)
+        // while xprop does not (0x2c00010) — strings may differ.
+        var n = id ? parseInt(id, 16) : NaN;
+        for (var i = 0; i < root.runningWindows.length; i++) {
+            if (root.runningWindows[i].id === id
+                    || (n === n && parseInt(root.runningWindows[i].id, 16) === n)) return root.runningWindows[i];
+        }
+        return null;
+    }
+
+    // ---- Personalizar tab: all changes are live-preview, Aplicar
+    // persists via the atomic pref setters (snapshot each write).
+    function refreshPersPrefs() {
+        try {
+            var o = JSON.parse(bridge.readPrefJson());
+            persIconShape = (o.iconShape === "circle" || o.iconShape === "square") ? o.iconShape : "squircle";
+            persDockStyle = (o.dockStyle === "solid" || o.dockStyle === "transparent") ? o.dockStyle : "glass";
+            persIconSize = (o.iconSize === "large" || o.iconSize === "small") ? o.iconSize : "medium";
+            iconScaleFactor = persIconSize === "large" ? 1.2 : (persIconSize === "small" ? 0.85 : 1.0);
+            var w = (o.widgets && typeof o.widgets === "object") ? o.widgets : {};
+            persWidgetsClock = w.clock !== false;
+            persWidgetsStorage = w.storage !== false;
+            persWidgetsMedia = w.media !== false;
+        } catch (e) { }
+        try { persWallpapers = JSON.parse(bridge.listWallpapers()); } catch (e2) { persWallpapers = []; }
+        refreshThemesList();
+        for (var i = 0; i < themesList.length; i++)
+            if (themesList[i].id === themePrefId) { persThemeIdx = i; break; }
+    }
+
+    function persPreviewTheme(idx) {
+        if (idx < 0 || idx >= themesList.length) return;
+        if (themeBeforePreview === "") themeBeforePreview = themePrefId;
+        persThemeIdx = idx;
+        applyThemeTokens(themesList[idx]);
+    }
+
+    function persApplyTheme() {
+        if (persThemeIdx < 0 || persThemeIdx >= themesList.length) return;
+        var t = themesList[persThemeIdx];
+        if (t && t.id !== themePrefId) themeBeforePreview = themePrefId;
+        if (applyThemeId(t)) {
+            persWallpaperPreview = "";
+            statusLine.text = "Tema aplicado: " + themeNamePref;
+        }
+    }
+
+    function persUndoTheme() {
+        if (themeBeforePreview === "") return;
+        var prev = themeBeforePreview;
+        for (var i = 0; i < themesList.length; i++)
+            if (themesList[i].id === prev) { persThemeIdx = i; break; }
+        if (persThemeIdx >= 0 && persThemeIdx < themesList.length
+                && applyThemeId(themesList[persThemeIdx])) {
+            persWallpaperPreview = "";
+            statusLine.text = "Tema restaurado: " + themeNamePref;
+        }
+        themeBeforePreview = "";
+    }
+
+    function persPreviewAccent(hex) {
+        persAccentPreview = hex;
+        applyThemeTokens({ accent: hex });
+    }
+
+    function persApplyAccent() {
+        if (persAccentPreview !== "" && bridge.setAccentPref(persAccentPreview)) {
+            loadThemeTokens();
+            statusLine.text = "Acento aplicado: " + persAccentPreview;
+        }
+    }
+
+    function persDeriveAccent() {
+        var p = persWallpaperPath !== "" ? persWallpaperPath : deskWallpaperPath;
+        var acc = bridge.deriveAccent(p);
+        if (acc !== "") persPreviewAccent(acc);
+        else statusLine.text = "No se pudo derivar el acento del fondo.";
+    }
+
+    function persSetIconShape(s) {
+        if (bridge.setIconShapePref(s)) {
+            persIconShape = s;
+            loadThemeTokens();
+            refreshThemesList();
+        }
+    }
+
+    function persSetDockStyle(s) {
+        if (bridge.setDockStylePref(s)) {
+            persDockStyle = s;
+            loadThemeTokens();
+        }
+    }
+
+    function persSetIconSize(s) {
+        if (!bridge.setIconSizePref(s)) return;
+        persIconSize = s;
+        iconScaleFactor = s === "large" ? 1.2 : (s === "small" ? 0.85 : 1.0);
+        deskIconSize = s === "large" ? "grande" : (s === "small" ? "pequeno" : "mediano");
+    }
+
+    function persWidgetOn(k) {
+        return k === "clock" ? persWidgetsClock
+            : (k === "storage" ? persWidgetsStorage : persWidgetsMedia);
+    }
+
+    function persToggleWidget(k) {
+        var on = !persWidgetOn(k);
+        if (!bridge.setWidgetPref(k, on)) return;
+        if (k === "clock") persWidgetsClock = on;
+        else if (k === "storage") persWidgetsStorage = on;
+        else persWidgetsMedia = on;
+    }
+
+    function persSelectWallpaper(p) {
+        persWallpaperPath = p;
+        persWallpaperPreview = p;
+    }
+
+    function persApplyWallpaper() {
+        if (persWallpaperPath === "") return;
+        var ops = { ops: [{ op: "plasma_apply", tool: "wallpaperimage", arg: persWallpaperPath }] };
+        try {
+            var r = JSON.parse(bridge.sofiaAiApply(JSON.stringify(ops)));
+            if (r.ok) {
+                deskWallpaperPath = persWallpaperPath;
+                statusLine.text = "Fondo aplicado.";
+            } else {
+                statusLine.text = "No se pudo cambiar el fondo: " + (r.error ? r.error : "error");
+            }
+        } catch (e) { statusLine.text = "No se pudo cambiar el fondo (" + e + ")."; }
+    }
+
+    function persImportTheme(path) {
+        path = (path || "").trim();
+        if (path === "") return;
+        try {
+            var r = JSON.parse(bridge.importTheme(path));
+            if (r.ok) {
+                refreshThemesList();
+                statusLine.text = "Tema importado: " + (r.id ? r.id : path);
+            } else {
+                statusLine.text = "No se pudo importar el tema: " + (r.error ? r.error : "inválido");
+            }
+        } catch (e) { statusLine.text = "No se pudo importar el tema (" + e + ")."; }
+    }
+
+    // Panel rápido 3-way selector: persist + enter the mode now
+    // (same entry semantics as the welcome finish, SS12.4/SS12.5).
+    function setHomeModeAndEnter(mode) {
+        applyHomeModeUI(mode, true);
+    }
+
+    function openWelcome(isFirst) {
+        welcomeFirstRun = isFirst;
+        welcomeVisible = true;
+        controlCenterVisible = false;
+        welcomeChooser._presetThemeOnly = false;
+        welcomeChooser.openWith(homeModePref, themePrefId, isFirst);
+        roadItem.forceActiveFocus();
+    }
+
+    function rebuildInicioApps() {
+        var src = filtered.slice();
+        var q = "";
+        try { q = topBar.searchField.text.trim(); } catch (e) { q = ""; }
+        if (q === "") src = src.concat(inicioShortcuts);
+        inicioAppsComputed = src;
+    }
+
     function displayName(a) {
         return (a.name_es && a.name_es !== "") ? a.name_es : a.name;
     }
@@ -125,14 +533,14 @@ Window {
         filtered = out;
         grid.currentIndex = out.length > 0 ? 0 : -1;
         if (topBar.searchField.activeFocus) focusZone = "search";
+        rebuildInicioApps();
         updateFocusReadout();
     }
 
     function launchCurrent() {
         if (filtered.length === 0 || grid.currentIndex < 0) return;
         var a = filtered[Math.min(grid.currentIndex, filtered.length - 1)];
-        bridge.launchApp(a.id);
-        Qt.quit();
+        launchAppStay(a.id);
     }
 
     // ---- tvOS focus road: search (TopBar) -> shelf -> grid ----
@@ -189,6 +597,17 @@ Window {
                 t = "Foco: " + displayName(filtered[Math.min(grid.currentIndex, filtered.length - 1)]);
             else if (focusZone === "search")
                 t = "Foco: buscar";
+        } else if (page === "inicio") {
+            if (welcomeVisible)
+                t = "Foco: bienvenida";
+            else if (inicioPage.view === "themes")
+                t = "Foco: temas";
+            else if (inicioPage.view === "library")
+                t = "Foco: biblioteca";
+            else if (inicioPage.focusApp() !== null)
+                t = "Foco: " + displayName(inicioPage.focusApp());
+            else if (focusZone === "search")
+                t = "Foco: buscar";
         }
         focusReadoutText = t;
     }
@@ -225,8 +644,24 @@ Window {
     }
 
     function moveFocus(dx, dy) {
+        if (welcomeVisible) { welcomeChooser.moveKey(dx, dy); return; }
         if (page === "desk") { moveDeskFocus(dx, dy); return; }
         if (page === "ejec") { moveEjecFocus(dx, dy); return; }
+        if (page === "pers") {
+            if (dx !== 0 || dy !== 0) {
+                var step = dx !== 0 ? dx : dy * 3;
+                var ni = Math.max(0, Math.min(themesList.length - 1, persThemeIdx + step));
+                if (ni !== persThemeIdx) persPreviewTheme(ni);
+            }
+            return;
+        }
+        if (page === "inicio") {
+            if (dx !== 0 || dy !== 0) {
+                inicioPage.moveKey(dx, dy);
+                updateFocusReadout();
+            }
+            return;
+        }
         if (page !== "apps") return;
         if (dy < 0) {
             if (focusZone === "grid") {
@@ -305,6 +740,9 @@ Window {
     }
 
     function openFocused() {
+        if (welcomeVisible) { welcomeChooser.confirmKey(); return; }
+        if (page === "pers") { persApplyTheme(); return; }
+        if (page === "inicio") { inicioPage.openFocused(); return; }
         if (page === "desk") {
             if (focusZone === "deskbar") {
                 activateDeskBar(deskBarIndex);
@@ -321,8 +759,7 @@ Window {
         if (page !== "apps") return;
         if (focusZone === "shelf" && shelfApps.length > 0 &&
             shelfRow.currentIndex >= 0 && shelfRow.currentIndex < shelfApps.length) {
-            bridge.launchApp(shelfApps[shelfRow.currentIndex].id);
-            Qt.quit();
+            launchAppStay(shelfApps[shelfRow.currentIndex].id);
         } else if (focusZone === "grid") {
             launchCurrent();
         }
@@ -332,24 +769,472 @@ Window {
     // -> back to search/sections -> quit. One WindowShortcut calls
     // this (proven incumbent Esc path); no other Esc handler quits.
     function handleEscape() {
+        if (welcomeVisible) { welcomeChooser.escapeKey(); return; }
+        if (controlCenterVisible) { controlCenterVisible = false; return; }
         if (summaryVisible) { summaryVisible = false; return; }
         if (organizeConfirmVisible) { organizeConfirmVisible = false; return; }
         if (deskDialogVisible) { deskDialogVisible = false; return; }
         if (deskMenuVisible) { closeDeskMenus(); return; }
-        if (page === "apps" && topBar.searchField.activeFocus && topBar.searchField.text !== "") {
+        if ((page === "apps" || page === "inicio")
+            && topBar.searchField.activeFocus && topBar.searchField.text !== "") {
             topBar.searchField.text = "";
             return;
         }
         if (tvMode) { toggleTv(); return; }
         if (page === "apps" && focusZone !== "search") { focusSearch(); return; }
-        if (page !== "apps") { page = "apps"; focusSearch(); return; }
+        if (page === "inicio" && focusZone !== "search") { focusSearch(); return; }
+        if (page !== "apps" && page !== "inicio") { page = "apps"; focusSearch(); return; }
         Qt.quit();
     }
 
     function toggleTv() {
         tvMode = !tvMode;
-        if (tvMode) root.showFullScreen(); else root.showNormal();
+        if (tvMode) root.enterHomeFullscreen(); else root.hide();
         glowTimer.restart();
+    }
+
+    // Attempt 7 (bottom bar): the home never takes the
+    // _NET_WM_STATE_FULLSCREEN layer — that layer sits above the
+    // always-on-top bottom bar, hiding it over the home itself
+    // (verified 2026-12-13). Fullscreen look = frameless window at
+    // full screen geometry in the normal layer; the bar (Above)
+    // stays visible over the home and over foreground apps alike.
+    function enterHomeFullscreen() {
+        if (!root.tvMode) return;
+        root.show();
+        // Screen attached size (root.screen.geometry is undefined in
+        // QML JS on Qt5 — TypeError verified 2026-12-13, attempt 7).
+        root.visibility = Window.Windowed;
+        root.setGeometry(0, 0, Screen.width, Screen.height);
+        root.raise();
+        if (typeof bridge !== "undefined" && bridge
+                && typeof bridge.raiseShellWindow === "function")
+            bridge.raiseShellWindow();
+        // KWin clamps windowed geometry to the work area (panel
+        // strut) on placement (verified 2026-12-13: shell ended
+        // 1280x745@y27, bar above the panel). Re-apply full
+        // geometry + bar at the physical bottom once mapped;
+        // client moves after map are honored (wmctrl -e proof).
+        homeGeomTimer.restart();
+    }
+
+    Timer {
+        id: homeGeomTimer
+        interval: 200; repeat: false
+        onTriggered: {
+            if (root.tvMode) {
+                root.setGeometry(0, 0, Screen.width, Screen.height);
+                root.raise();
+                // Cover the Plasma panel rect exactly (y=744,h=56 at
+                // 800p): the Above bar hides the unrequested layer.
+                bottomBar.setGeometry(0, Screen.height - 56, Screen.width, 56);
+                bottomBar.show();
+                bottomBar.raise();
+                if (typeof bridge !== "undefined" && bridge
+                        && typeof bridge.raiseShellWindow === "function")
+                    bridge.raiseShellWindow();
+            }
+        }
+    }
+
+    // Fullscreen persistence (user defect 2026-12-13): launching an app
+    // from a fullscreen home must never exit the mode. Attempt 2
+    // (lower() only) failed in KWin: the fullscreen layer stays above
+    // the newly activated app, so the app was invisible behind the
+    // Shell (verified 2026-12-13, wmctrl active=app but screendump
+    // showed only the Shell). Attempt 3: on launch, drop the
+    // FullScreen window state but keep the full-screen geometry
+    // (frameless, so it still looks fullscreen) and lower the Shell;
+    // tvMode stays true the whole time. The home is restored
+    // only when the Shell becomes active again with no foreign app
+    // window open (app closed). Explicit exits only: Esc, F11, Modo
+    // TV toggle, homeMode switch to classic, or the close button.
+    // Attempt 7: restoration goes through enterHomeFullscreen()
+    // (full geometry, normal layer) so the bottom bar stays visible.
+    property int lastLaunchMs: 0
+
+    Timer {
+        id: lowerAfterLaunchTimer
+        interval: 400; repeat: false
+        onTriggered: if (root.tvMode) root.fsBehindApp();
+    }
+
+    function fsBehindApp() {
+        if (!root.tvMode) return;
+        root.lastLaunchMs = Date.now();
+        root.visibility = Window.Windowed;
+        root.lower();
+        // KWin restores the pre-fullscreen geometry right after the
+        // visibility change (verified 2026-12-13: immediate
+        // setGeometry was overridden, shell ended 920x740 windowed).
+        // Re-apply the full-screen geometry once that settles.
+        fsGeomTimer.restart();
+    }
+
+    Timer {
+        id: fsGeomTimer
+        interval: 150; repeat: false
+        onTriggered: {
+            if (root.tvMode) {
+                root.setGeometry(0, 0, Screen.width, Screen.height);
+                root.lower();
+            }
+        }
+    }
+
+    Timer {
+        id: fsRecheckTimer
+        interval: 1200; repeat: false
+        onTriggered: {
+            if (root.tvMode && root.active) {
+                root.refreshWindows();
+                if (root.runningWindows.length === 0) {
+                    if ((Date.now() - root.lastLaunchMs) > 3000) root.enterHomeFullscreen();
+                    else root.fsRecheckTimer.restart();
+                }
+            }
+        }
+    }
+
+    function launchAppStay(id) {
+        bridge.launchApp(id);
+        if (root.tvMode) lowerAfterLaunchTimer.restart();
+    }
+
+    function activateWindowStay(id) {
+        bridge.activateWindow(id);
+        if (root.tvMode) lowerAfterLaunchTimer.restart();
+    }
+
+    function launchOfficeStay(kind) {
+        bridge.launchOffice(kind);
+        if (root.tvMode) lowerAfterLaunchTimer.restart();
+    }
+
+    onActiveChanged: {
+        if (root.tvMode && root.active) {
+            root.refreshWindows();
+            if (root.runningWindows.length === 0
+                    && (Date.now() - root.lastLaunchMs) > 3000)
+                root.enterHomeFullscreen();
+            else fsRecheckTimer.restart();
+        }
+    }
+
+    // Persistent bottom bar (user feedback 2026-12-13): separate
+    // always-on-top frameless strip, visible in fullscreen modes at
+    // all times (even over a foreground app). Inicio brings the home
+    // fullscreen to front; chips host every running window (minimized
+    // ones dimmed with badge — minimize never kills); chip click
+    // focuses/restores, chip X closes; mode toggle switches
+    // Inicio <-> TV shelf; clock at right. Hidden with the mode off
+    // (classic uses the Plasma panel as its taskbar).
+    Window {
+        id: bottomBar
+        visible: root.tvMode
+        flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+        x: 0
+        y: root.height - 48
+        width: Screen.width
+        height: 48
+        color: "transparent"
+
+        Rectangle {
+            anchors.fill: parent
+            color: root.perfTier === "basic" ? "#1F2739"
+                : Qt.rgba(31 / 255, 39 / 255, 57 / 255,
+                          barHover.hovered ? Math.min(1.0, (root.themeDockStyle === "solid" ? 1.0 : root.themeWidgetOpacity) + 0.15)
+                                             : (root.themeDockStyle === "solid" ? 1.0 : root.themeWidgetOpacity))
+            border.color: root.perfTier === "high" ? root.themeAccent : "#33FFFFFF"
+            border.width: 1
+            HoverHandler { id: barHover }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                spacing: 8
+
+                Rectangle {
+                    Layout.preferredWidth: 96
+                    Layout.preferredHeight: 38
+                    radius: 12
+                    color: "#2B364E"
+                    border.color: "#33FFFFFF"; border.width: 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: "⌂ Inicio"
+                        color: "white"; font.pixelSize: 13; font.bold: true
+                    }
+                    MouseArea {
+                        anchors.fill: parent; hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            // OEM layer Home: foreground app goes to
+                            // hosted/minimized (chip remains in bar);
+                            // layer surface comes front + focused.
+                            // If KWin ignores wmctrl minimize for this
+                            // window, enterHomeFullscreen's raise still
+                            // hosts it behind the layer surface.
+                            var aid = bridge.activeWindowId();
+                            if (aid !== "" && root.runningWindowById(aid) !== null)
+                                bridge.minimizeWindow(aid);
+                            root.enterHomeFullscreen();
+                            root.raise();
+                            root.requestActivate();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 150
+                    Layout.preferredHeight: 38
+                    radius: 12
+                    color: "#2B364E"
+                    border.color: "#33FFFFFF"; border.width: 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: root.page === "inicio" ? "Pantalla TV" : "Pantalla Hogar"
+                        color: "white"; font.pixelSize: 13; font.bold: true
+                    }
+                    MouseArea {
+                        anchors.fill: parent; hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.page = root.page === "inicio" ? "apps" : "inicio";
+                            root.enterHomeFullscreen();
+                            root.raise();
+                            root.requestActivate();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 176
+                    Layout.preferredHeight: 38
+                    radius: 12
+                    color: root.phoneFullscreen ? root.themeAccent : "#2B364E"
+                    border.color: "#33FFFFFF"; border.width: 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: root.phoneFullscreen ? "Ver en ventana" : "Pantalla completa"
+                        color: "white"; font.pixelSize: 12; font.bold: true
+                    }
+                    MouseArea {
+                        anchors.fill: parent; hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            var aid = root.focusedForeignId !== ""
+                                ? root.focusedForeignId : bridge.activeWindowId();
+                            if (aid !== "" && root.runningWindowById(aid) !== null) {
+                                // Pseudo-fullscreen, NOT _NET_WM_STATE_FULLSCREEN:
+                                // a true-FS app sits above the bar for input,
+                                // so this button could never be clicked to
+                                // exit again (verified 2026-12-15). Full
+                                // geometry keeps the bar reachable both ways;
+                                // placeWindowInMode also clears true FS.
+                                if (root.pseudoFullscreen && root.pseudoForId === aid) {
+                                    var rr = root.contentRect();
+                                    bridge.placeWindowInMode(aid, rr.x, rr.y, rr.width, rr.height, true);
+                                    root.pseudoFullscreen = false;
+                                } else {
+                                    bridge.placeWindowInMode(aid, 0, 0, Screen.width, Screen.height, false);
+                                    root.pseudoFullscreen = true;
+                                    root.pseudoForId = aid;
+                                }
+                                root.phoneFullscreen = root.pseudoFullscreen;
+                            }
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Repeater {
+                        model: root.runningWindows
+                        delegate: Rectangle {
+                            width: chipRow.implicitWidth + 30
+                            height: 38
+                            radius: 12
+                            opacity: modelData.minimized ? 0.55 : 1.0
+                            color: "#26324A"
+                            border.color: "#33FFFFFF"; border.width: 1
+
+                            Row {
+                                id: chipRow
+                                anchors.centerIn: parent
+                                spacing: 6
+                                Rectangle {
+                                    width: 22; height: 22; radius: 7
+                                    color: root.themeAccent
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.app === "weston" ? "A" : (modelData.title !== "" ? modelData.title.charAt(0) : "?")
+                                        color: "white"; font.pixelSize: 12; font.bold: true
+                                    }
+                                }
+                                Text {
+                                    text: modelData.app === "weston" ? "Android" : modelData.title
+                                    width: 130
+                                    elide: Text.ElideRight
+                                    color: "white"; font.pixelSize: 11
+                                    verticalAlignment: Text.AlignVCenter
+                                    height: 22
+                                }
+                                Text {
+                                    visible: modelData.minimized
+                                    text: "min"
+                                    color: "#FFD166"; font.pixelSize: 9; font.bold: true
+                                    height: 22
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+                            MouseArea {
+                                anchors.fill: parent; hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.activateWindowStay(modelData.id)
+                            }
+                            Rectangle {
+                                width: 18; height: 18; radius: 9
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 2
+                                color: "#66000000"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "×"
+                                    color: "white"; font.pixelSize: 12
+                                }
+                                MouseArea {
+                                    anchors.fill: parent; hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        bridge.closeWindow(modelData.id);
+                                        root.refreshWindows();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    visible: root.viewToastText !== ""
+                    Layout.preferredWidth: toastText.implicitWidth + 22
+                    Layout.preferredHeight: 30
+                    radius: 15
+                    color: root.themeAccent
+                    Text {
+                        id: toastText
+                        anchors.centerIn: parent
+                        text: root.viewToastText
+                        color: "white"; font.pixelSize: 12; font.bold: true
+                    }
+                }
+
+                Text {
+                    text: root.clockText
+                    color: "white"; font.pixelSize: 14; font.bold: true
+                }
+            }
+        }
+    }
+
+    // Top strip overlay (layer chrome while an app is in front):
+    // in-interface window controls with text labels for the
+    // focused foreign window. Minimizar hosts it in the bar
+    // (layer surface returns front); Pantalla completa toggles
+    // true fullscreen vs in-mode inset; Cerrar closes it.
+    Window {
+        id: topStrip
+        visible: root.tvMode && root.focusedForeignId !== ""
+        flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+        x: 0
+        y: 0
+        width: Screen.width
+        height: 48
+        color: "transparent"
+
+        Rectangle {
+            anchors.fill: parent
+            color: root.perfTier === "basic" ? "#1F2739"
+                : Qt.rgba(31 / 255, 39 / 255, 57 / 255,
+                          root.themeDockStyle === "solid" ? 1.0 : root.themeWidgetOpacity)
+            border.color: root.perfTier === "high" ? root.themeAccent : "#33FFFFFF"
+            border.width: 1
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 10
+
+                Text {
+                    text: {
+                        var fw = root.runningWindowById(root.focusedForeignId);
+                        return fw ? (fw.app === "weston" ? "Android" : fw.title) : "";
+                    }
+                    color: "white"; font.pixelSize: 13; font.bold: true
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: 420
+                }
+                Item { Layout.fillWidth: true }
+                Rectangle {
+                    Layout.preferredWidth: 120; Layout.preferredHeight: 36; radius: 18
+                    color: "#283044"; border.color: "#33FFFFFF"; border.width: 1
+                    Text {
+                        anchors.centerIn: parent; text: "Minimizar"
+                        color: "white"; font.pixelSize: 12; font.bold: true
+                    }
+                    MouseArea {
+                        anchors.fill: parent; hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            bridge.minimizeWindow(root.focusedForeignId);
+                            root.enterHomeFullscreen();
+                            root.raise();
+                            root.requestActivate();
+                        }
+                    }
+                }
+                Rectangle {
+                    Layout.preferredWidth: root.phoneFullscreen ? 150 : 176; Layout.preferredHeight: 36; radius: 18
+                    color: root.phoneFullscreen ? root.themeAccent : "#283044"
+                    border.color: "#33FFFFFF"; border.width: 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: root.phoneFullscreen ? "Ver en ventana" : "Pantalla completa"
+                        color: "white"; font.pixelSize: 12; font.bold: true
+                    }
+                    MouseArea {
+                        anchors.fill: parent; hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.phoneFullscreen =
+                                bridge.toggleWindowFullscreen(root.focusedForeignId);
+                        }
+                    }
+                }
+                Rectangle {
+                    Layout.preferredWidth: 92; Layout.preferredHeight: 36; radius: 18
+                    color: "#283044"; border.color: "#33FFFFFF"; border.width: 1
+                    Text {
+                        anchors.centerIn: parent; text: "× Cerrar"
+                        color: "white"; font.pixelSize: 12; font.bold: true
+                    }
+                    MouseArea {
+                        anchors.fill: parent; hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            bridge.closeWindow(root.focusedForeignId);
+                            root.refreshWindows();
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // ---- Escritorio + Ejecución (build2) ----
@@ -385,12 +1270,59 @@ Window {
         } catch (e) { homeStorageText = "Sin datos de disco"; homeStorageRatio = 0; }
     }
 
+    function contentRect() {
+        var sh = Screen.height;
+        var top = Math.round(150 * sh / 800);
+        var bottom = bottomBar.visible ? bottomBar.y : sh - 56;
+        return { x: 12, y: top, width: Screen.width - 24,
+                 height: Math.max(200, bottom - top - 8) };
+    }
+
+    function placeInModeNow(w) {
+        if (!w || !tvMode) return;
+        var r = contentRect();
+        if (typeof bridge.placeWindowInMode === "function")
+            bridge.placeWindowInMode(w.id, r.x, r.y, r.width, r.height,
+                                     w.app === "weston");
+    }
+
+    function placeInModeSoon(w) {
+        placeInModeNow(w);
+        _pendingWinId = w.id;
+        inModeReTimer.restart();
+    }
+
+    Timer {
+        id: inModeReTimer
+        interval: 1200; repeat: false
+        onTriggered: {
+            var id = root._pendingWinId;
+            root._pendingWinId = "";
+            var w = root.runningWindowById(id);
+            if (w) root.placeInModeNow(w);
+        }
+    }
+
     function refreshWindows() {
         try {
             runningWindows = JSON.parse(bridge.listWindows());
             if (ejecList.currentIndex >= runningWindows.length)
                 ejecList.currentIndex = Math.max(-1, runningWindows.length - 1);
         } catch (e) { runningWindows = []; }
+        // In-mode watcher: windows first seen while a fullscreen
+        // screen is active get placed inside the mode frame (no
+        // decorations, inset rect; Waydroid phone keeps its size
+        // centered). Classic mode (tvMode off) is untouched.
+        var nowIds = {};
+        for (var i = 0; i < runningWindows.length; i++)
+            nowIds[runningWindows[i].id] = runningWindows[i];
+        if (tvMode && _winBaselineDone) {
+            for (var id in nowIds) {
+                if (!(id in _knownWinIds)) placeInModeSoon(nowIds[id]);
+            }
+        }
+        _knownWinIds = nowIds;
+        _winBaselineDone = true;
         updateFocusReadout();
     }
 
@@ -471,7 +1403,7 @@ Window {
         if (e.kind === "home") {
             bridge.openInDolphin(e.path);
         } else if (e.kind === "trash") {
-            bridge.launchApp("sofia-trash");
+            launchAppStay("sofia-trash");
         } else if (e.kind === "folder") {
             bridge.openInDolphin(e.path);
         } else if (e.kind === "desktop") {
@@ -483,11 +1415,12 @@ Window {
                 var fid = e.path.substring(e.path.lastIndexOf("/") + 1);
                 if (fid.toLowerCase().indexOf(".desktop") === fid.length - 8)
                     fid = fid.substring(0, fid.length - 8);
-                bridge.launchApp(fid);
+                launchAppStay(fid);
             }
         } else {
             bridge.openLocalFile(e.path);
         }
+        if (root.tvMode) lowerAfterLaunchTimer.restart();
     }
 
     function deskCols() {
@@ -544,7 +1477,7 @@ Window {
         if (i === 0) openDeskDialog("createFolder", null);
         else if (i === 1) openDeskDialog("createDoc", null);
         else if (i === 2) {
-            bridge.launchApp("sofia-notas");
+            launchAppStay("sofia-notas");
             deskStatusText = "Notas abierta: sigue viva en Ejecución.";
         } else if (i === 3) openDeskDialog("createWeb", null);
     }
@@ -676,16 +1609,19 @@ Window {
         if (action === "open-dolphin") {
             closeDeskMenus();
             if (entry) bridge.openInDolphin(entry.path);
+            if (root.tvMode) lowerAfterLaunchTimer.restart();
             return;
         }
         if (action === "open-kate") {
             closeDeskMenus();
             if (entry) bridge.openWithPath(entry.path, "kate");
+            if (root.tvMode) lowerAfterLaunchTimer.restart();
             return;
         }
         if (action === "open-wine") {
             closeDeskMenus();
             if (entry) bridge.openWithPath(entry.path, "wine");
+            if (root.tvMode) lowerAfterLaunchTimer.restart();
             return;
         }
         if (action === "rename") {
@@ -715,13 +1651,13 @@ Window {
         if (action === "nuevo-web") { closeDeskMenus(); openDeskDialog("createWeb", null); return; }
         if (action === "nuevo-nota") {
             closeDeskMenus();
-            bridge.launchApp("sofia-notas");
+            launchAppStay("sofia-notas");
             deskStatusText = "Notas abierta: sigue viva en Ejecución.";
             return;
         }
-        if (action === "nuevo-writer") { closeDeskMenus(); bridge.launchOffice("writer"); deskStatusText = "Writer abierto (documento nuevo, sin guardar)."; return; }
-        if (action === "nuevo-calc") { closeDeskMenus(); bridge.launchOffice("calc"); deskStatusText = "Hoja de cálculo abierta (sin guardar)."; return; }
-        if (action === "nuevo-impress") { closeDeskMenus(); bridge.launchOffice("impress"); deskStatusText = "Presentación abierta (sin guardar)."; return; }
+        if (action === "nuevo-writer") { closeDeskMenus(); launchOfficeStay("writer"); deskStatusText = "Writer abierto (documento nuevo, sin guardar)."; return; }
+        if (action === "nuevo-calc") { closeDeskMenus(); launchOfficeStay("calc"); deskStatusText = "Hoja de cálculo abierta (sin guardar)."; return; }
+        if (action === "nuevo-impress") { closeDeskMenus(); launchOfficeStay("impress"); deskStatusText = "Presentación abierta (sin guardar)."; return; }
         if (action === "nuevo-ia") { closeDeskMenus(); gotoIaPreset(); return; }
         if (action === "sort-nombre") { deskSort = "nombre"; refreshDesk(); closeDeskMenus(); return; }
         if (action === "sort-reciente") { deskSort = "reciente"; refreshDesk(); closeDeskMenus(); return; }
@@ -805,6 +1741,7 @@ Window {
                     deskStatusText = "Documento creado: " + r2.path;
                     refreshDesk();
                     bridge.openLocalFile(r2.path);
+                    if (root.tvMode) lowerAfterLaunchTimer.restart();
                 } else deskStatusText = "No se pudo crear: " + (r2.error ? r2.error : "error");
             } catch (e2) { deskStatusText = "No se pudo crear el documento (" + e2 + ")."; }
             return;
@@ -1282,8 +2219,19 @@ Window {
     Shortcut {
         sequences: ["/"]
         context: Qt.WindowShortcut
-        enabled: root.page === "apps" && root.focusZone !== "search"
+        enabled: (root.page === "apps" || root.page === "inicio")
+                 && root.focusZone !== "search" && !root.welcomeVisible
         onActivated: root.focusSearch()
+    }
+
+    // C toggles the Inicio Control Center (never while typing in
+    // the search field, and Ejecución keeps its own c=close key).
+    Shortcut {
+        sequences: ["C"]
+        context: Qt.WindowShortcut
+        enabled: root.page === "inicio" && !root.welcomeVisible
+                 && !topBar.searchField.activeFocus
+        onActivated: root.controlCenterVisible = !root.controlCenterVisible
     }
 
     Shortcut {
@@ -1292,20 +2240,23 @@ Window {
         onActivated: root.toggleTv()
     }
 
+    // Alt+1..8 follow the segmented order:
+    // Inicio | Aplicaciones | Escritorio | Panel rápido | Personalizar |
+    // SofIA | Ejecución | Acerca de.
     Shortcut {
         sequences: ["Alt+1"]
         context: Qt.WindowShortcut
-        onActivated: { root.page = "apps"; root.focusSearch(); }
+        onActivated: { root.page = "inicio"; }
     }
     Shortcut {
         sequences: ["Alt+2"]
         context: Qt.WindowShortcut
-        onActivated: { root.page = "desk"; }
+        onActivated: { root.page = "apps"; root.focusSearch(); }
     }
     Shortcut {
         sequences: ["Alt+3"]
         context: Qt.WindowShortcut
-        onActivated: { root.page = "ejec"; }
+        onActivated: { root.page = "desk"; }
     }
     Shortcut {
         sequences: ["Alt+4"]
@@ -1315,10 +2266,20 @@ Window {
     Shortcut {
         sequences: ["Alt+5"]
         context: Qt.WindowShortcut
-        onActivated: { root.page = "ia"; root.refreshIaStatus(); }
+        onActivated: { root.page = "pers"; }
     }
     Shortcut {
         sequences: ["Alt+6"]
+        context: Qt.WindowShortcut
+        onActivated: { root.page = "ia"; root.refreshIaStatus(); }
+    }
+    Shortcut {
+        sequences: ["Alt+7"]
+        context: Qt.WindowShortcut
+        onActivated: { root.page = "ejec"; }
+    }
+    Shortcut {
+        sequences: ["Alt+8"]
         context: Qt.WindowShortcut
         onActivated: { root.page = "about"; }
     }
@@ -1337,12 +2298,12 @@ Window {
     Timer {
         id: winTimer
         interval: 1000; running: true; repeat: true
-        onTriggered: if (root.page === "desk" || root.page === "ejec") root.refreshWindows()
+        onTriggered: if (root.tvMode || root.page === "desk" || root.page === "ejec" || root.page === "inicio") root.refreshWindows()
     }
 
     Timer {
         id: storageTimer
-        interval: 30000; running: root.page === "desk"; repeat: true
+        interval: 30000; running: root.page === "desk" || root.page === "inicio"; repeat: true
         onTriggered: root.refreshStorage()
     }
 
@@ -1358,7 +2319,7 @@ Window {
         onTriggered: {
             if (!root.tvMode) {
                 root.tvMode = true;
-                root.showFullScreen();
+                root.enterHomeFullscreen();
             }
         }
     }
@@ -1396,14 +2357,30 @@ Window {
         if (typeof bridge !== "undefined" && bridge &&
             typeof bridge.tvHome === "boolean")
             tvHomePref = bridge.tvHome;
+        // Fusion home prefs: the bridge already migrated any legacy
+        // tvHome (SS5/SS12.1); undecided means "" + !welcomeSeen.
+        if (typeof bridge !== "undefined" && bridge) {
+            if (typeof bridge.homeMode === "string")
+                homeModePref = bridge.homeMode;
+            if (typeof bridge.theme === "string" && bridge.theme !== "")
+                themePrefId = bridge.theme;
+            if (typeof bridge.welcomeSeen === "boolean")
+                welcomeSeenPref = bridge.welcomeSeen;
+        }
+        loadThemeTokens();
+        refreshThemesList();
         loadApps();
         loadOsRelease();
         bridge.refreshStates();
         // Task 12: servicemenu / Notas preset (--ia-context/--ia-preset).
         if (typeof bridge !== "undefined" && bridge) {
-            if (typeof bridge.iaContext === "string" && bridge.iaContext !== "") {
+            if ((typeof bridge.iaContext === "string" && bridge.iaContext !== "")
+                    || bridge.iaPageRequested === true) {
                 page = "ia";
-                iaCtxField.text = bridge.iaContext;
+                if (typeof bridge.iaContext === "string" && bridge.iaContext !== "")
+                    iaCtxField.text = bridge.iaContext;
+                else if (typeof bridge.homeDir === "function")
+                    iaCtxField.text = bridge.homeDir();
                 if (typeof bridge.iaPreset === "string" && bridge.iaPreset !== "")
                     iaReqField.text = bridge.iaPreset;
             } else if (typeof bridge.homeDir === "function") {
@@ -1412,17 +2389,68 @@ Window {
             if (typeof bridge.documentsDir === "function")
                 iaPackField.text = bridge.documentsDir() + "/sofia-ia-pack.zip";
         }
+        refreshPersPrefs();
         refreshIaStatus();
         refreshTeachListIa();
-        if (page === "ia") iaReqField.forceActiveFocus();
-        else topBar.searchField.forceActiveFocus();
+        // One-shot view toast when launched by the Ctrl+Alt+V helper.
+        if (typeof bridge !== "undefined" && bridge.viewToastLabel !== "") {
+            viewToastText = bridge.viewToastLabel;
+            statusLine.text = bridge.viewToastLabel;
+            viewToastTimer.restart();
+        }
+        // Welcome decision (SS12.1): undecided prefs show the full
+        // two-step welcome before anything else; a saved homeMode
+        // without welcomeSeen shows only the theme step, once. An
+        // IA-context launch goes straight to SofIA (explicit intent).
+        var needsWelcome = (homeModePref === "" && !welcomeSeenPref);
+        var themeOnlyWelcome = (homeModePref !== "" && !welcomeSeenPref);
+        if (page !== "ia" && (needsWelcome || themeOnlyWelcome)) {
+            welcomeFirstRun = needsWelcome;
+            welcomeVisible = true;
+            // Primera vez (R1): la bienvenida cubre toda la pantalla;
+            // Plasma no se ve detrás de la ventana antes de elegir.
+            root.tvMode = true;
+            root.enterHomeFullscreen();
+            welcomeChooser._presetThemeOnly = themeOnlyWelcome;
+            welcomeChooser.openWith(homeModePref, themePrefId, needsWelcome);
+            roadItem.forceActiveFocus();
+        } else {
+            if (page === "ia") iaReqField.forceActiveFocus();
+            else topBar.searchField.forceActiveFocus();
+        }
         glowTimer.restart();
-        if (typeof bridge !== "undefined" && bridge && bridge.tvHomeRequested && tvHomePref)
-            tvHomeStartTimer.restart();
+        // Autostart modes (SS12.5): only an explicit wrapper flag
+        // goes fullscreen; a manual launch always opens windowed.
+        // "classic" never reaches here (the wrapper does not launch
+        // and --classic-home exits in the host).
+        if (!welcomeVisible && typeof bridge !== "undefined" && bridge) {
+            var reqMode = (typeof bridge.requestedHomeMode === "string")
+                          ? bridge.requestedHomeMode : "";
+            if (reqMode === "fusion") {
+                page = "inicio";
+                tvHomeStartTimer.restart();
+            } else if (reqMode === "tv" && tvHomePref) {
+                page = "apps";
+                tvHomeStartTimer.restart();
+            } else if (bridge.tvHomeRequested && tvHomePref) {
+                tvHomeStartTimer.restart();
+            }
+        }
     }
 
     onWidthChanged: glowTimer.restart()
     onHeightChanged: glowTimer.restart()
+
+    function pageTabIndex() {
+        if (page === "inicio") return 0;
+        if (page === "apps") return 1;
+        if (page === "desk") return 2;
+        if (page === "quick") return 3;
+        if (page === "pers") return 4;
+        if (page === "ia") return 5;
+        if (page === "ejec") return 6;
+        return 7;
+    }
 
     onPageChanged: {
         if (page === "desk") {
@@ -1431,7 +2459,14 @@ Window {
         } else if (page === "ejec") {
             refreshWindows();
             setRoadZone("ejec");
+        } else if (page === "pers") {
+            refreshPersPrefs();
+            setRoadZone("pers");
+        } else if (page === "inicio") {
+            refreshWindows(); refreshStorage();
+            setRoadZone("inicio");
         }
+        controlCenterVisible = false;
         updateFocusReadout();
     }
 
@@ -1480,7 +2515,8 @@ Window {
             Keys.onReturnPressed: root.openFocused()
             Keys.onEnterPressed: root.openFocused()
             Keys.onPressed: {
-                if (event.text === "/" && root.page === "apps") {
+                if (event.text === "/" && (root.page === "apps" || root.page === "inicio")
+                    && !root.welcomeVisible) {
                     root.focusSearch();
                     event.accepted = true;
                     return;
@@ -1526,9 +2562,16 @@ Window {
                 clockText: root.clockText
                 dateText: root.dateText
                 tvMode: root.tvMode
+                accentColor: root.themeAccent
+                showControlButton: root.page === "inicio" && !root.welcomeVisible
                 onSearchDown: root.moveFocus(0, 1)
                 onTvToggled: root.toggleTv()
-                onCloseClicked: Qt.quit()
+                onControlToggled: root.controlCenterVisible = !root.controlCenterVisible
+                onViewCycleRequested: root.cycleHomeMode()
+                // En tv/fusion cerrar = ir a Clásico (sin Plasma
+                // debajo, salir dejaria pantalla negra). En ventana
+                // clasica si cierra la app.
+                onCloseClicked: root.tvMode ? root.applyHomeModeUI("classic", true) : Qt.quit()
             }
 
             Connections {
@@ -1537,100 +2580,137 @@ Window {
                 function onAccepted() { root.launchCurrent(); }
             }
 
-            // ---- Segmented page switch (6 pages) ----
+            // ---- Segmented page switch (8 pages) ----
+            // Inicio | Aplicaciones | Escritorio | Panel rápido |
+            // Personalizar | SofIA | Ejecución | Acerca de (pill follows pageTabIndex).
             Rectangle {
-                Layout.preferredWidth: 860; Layout.preferredHeight: 44; radius: 16
+                Layout.preferredWidth: 980; Layout.preferredHeight: 44; radius: 16
                 color: "#151C2B"; border.color: root.cardBorder; border.width: 1
 
                 Rectangle {
-                    x: root.page === "apps" ? 4 : (root.page === "desk" ? 147 : (root.page === "ejec" ? 290 : (root.page === "quick" ? 433 : (root.page === "ia" ? 576 : 719))))
-                    y: 4; width: 139; height: 36; radius: 12
+                    x: 4 + root.pageTabIndex() * (972 / 8)
+                    y: 4; width: 118; height: 36; radius: 12
                     gradient: Gradient {
-                        GradientStop { position: 0.0; color: root.sofiaBlue }
-                        GradientStop { position: 1.0; color: root.sofiaViolet }
+                        GradientStop { position: 0.0; color: root.themeAccent }
+                        GradientStop { position: 1.0; color: root.themeAccent2 }
                     }
                     Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                 }
                 Row {
                     anchors.fill: parent
-                    Item {
-                        width: 143; height: 44
-                        Text {
-                            anchors.centerIn: parent; text: "Aplicaciones"
-                            color: root.page === "apps" ? "white" : root.subText
-                            font.pixelSize: 14; font.bold: root.page === "apps"
-                            font.family: "Sans Serif"
-                        }
-                        MouseArea {
-                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: { root.page = "apps"; root.focusSearch(); }
-                        }
-                    }
-                    Item {
-                        width: 143; height: 44
-                        Text {
-                            anchors.centerIn: parent; text: "Escritorio"
-                            color: root.page === "desk" ? "white" : root.subText
-                            font.pixelSize: 14; font.bold: root.page === "desk"
-                            font.family: "Sans Serif"
-                        }
-                        MouseArea {
-                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: { root.page = "desk"; }
-                        }
-                    }
-                    Item {
-                        width: 143; height: 44
-                        Text {
-                            anchors.centerIn: parent; text: "Ejecución"
-                            color: root.page === "ejec" ? "white" : root.subText
-                            font.pixelSize: 14; font.bold: root.page === "ejec"
-                            font.family: "Sans Serif"
-                        }
-                        MouseArea {
-                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: { root.page = "ejec"; }
+                    Repeater {
+                        model: [
+                            { id: "inicio", label: "Inicio" },
+                            { id: "apps", label: "Aplicaciones" },
+                            { id: "desk", label: "Escritorio" },
+                            { id: "quick", label: "Panel rápido" },
+                            { id: "pers", label: "Personalizar" },
+                            { id: "ia", label: "SofIA" },
+                            { id: "ejec", label: "Ejecución" },
+                            { id: "about", label: "Acerca de" }
+                        ]
+                        delegate: Item {
+                            width: 980 / 8; height: 44
+                            Text {
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                color: root.page === modelData.id ? "white" : root.subText
+                                font.pixelSize: 13; font.bold: root.page === modelData.id
+                                font.family: "Sans Serif"
+                            }
+                            MouseArea {
+                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    root.page = modelData.id;
+                                    if (modelData.id === "apps") root.focusSearch();
+                                    else if (modelData.id === "quick") bridge.refreshStates();
+                                    else if (modelData.id === "ia") root.refreshIaStatus();
+                                }
+                            }
                         }
                     }
-                    Item {
-                        width: 143; height: 44
-                        Text {
-                            anchors.centerIn: parent; text: "Panel rápido"
-                            color: root.page === "quick" ? "white" : root.subText
-                            font.pixelSize: 14; font.bold: root.page === "quick"
-                            font.family: "Sans Serif"
-                        }
-                        MouseArea {
-                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                            onClicked: { root.page = "quick"; bridge.refreshStates(); }
+                }
+            }
+
+            // ---- Page: Inicio (fusion home) ----
+            Item {
+                Layout.fillWidth: true; Layout.fillHeight: true
+                visible: root.page === "inicio"
+
+                InicioPage {
+                    id: inicioPage
+                    anchors.fill: parent
+                    inicioApps: root.inicioAppsComputed
+                    allApps: root.allApps
+                    runningWindows: root.runningWindows
+                    themesList: root.themesList
+                    tier: root.perfTier
+                    iconScale: root.iconScaleFactor
+                    clockWidgetVisible: root.persWidgetsClock
+                    storageWidgetVisible: root.persWidgetsStorage
+                    mediaWidgetVisible: root.persWidgetsMedia
+                    accentColor: root.themeAccent
+                    accent2Color: root.themeAccent2
+                    shelfStops: root.themeShelfStops
+                    radiusFactor: root.themeRadiusFactor
+                    dockStyle: root.themeDockStyle
+                    widgetOpacity: root.themeWidgetOpacity
+                    fontScale: root.themeFontScale
+                    clockText: root.clockText
+                    dateText: root.dateText
+                    searchText: topBar.searchField.text
+                    storageText: root.homeStorageText
+                    storageRatio: root.homeStorageRatio
+                    wallpaperPath: root.persWallpaperPreview !== "" ? root.persWallpaperPreview : (root.themeWallpaperPath !== "" ? root.themeWallpaperPath : root.deskWallpaperPath)
+                    bigScreen: root.tvMode
+                    controlCenterOpen: root.controlCenterVisible
+                    wifiOn: bridge.wifiOn
+                    muted: bridge.muted
+                    wifiState: bridge.wifiState
+                    muteState: bridge.muteState
+                    tvActive: root.tvMode && root.page !== "inicio"
+                    appliedThemeId: root.themePrefId
+                    appliedThemeName: root.themeNamePref
+                    onAppActivated: {
+                        var w = inicioPage.runningWindowFor(app);
+                        if (w !== null) root.activateWindowStay(w.id);
+                        else root.launchAppStay(app.id);
+                    }
+                    onAppWindowActivated: {
+                        root.activateWindowStay(win.id);
+                    }
+                    onShortcutActivated: {
+                        if (id === "inicio-desk") root.page = "desk";
+                        else if (id === "inicio-ejec") { root.page = "ejec"; root.refreshWindows(); }
+                        else if (id === "inicio-quick") { root.page = "quick"; bridge.refreshStates(); }
+                        else if (id === "inicio-ia") { root.page = "ia"; root.refreshIaStatus(); }
+                        else if (id === "inicio-music") {
+                            root.page = "apps";
+                            topBar.searchField.text = "música";
+                            root.focusSearch();
                         }
                     }
-                    Item {
-                        width: 143; height: 44
-                        Text {
-                            anchors.centerIn: parent; text: "SofIA"
-                            color: root.page === "ia" ? "white" : root.subText
-                            font.pixelSize: 14; font.bold: root.page === "ia"
-                            font.family: "Sans Serif"
-                        }
-                        MouseArea {
-                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                            onClicked: { root.page = "ia"; root.refreshIaStatus(); }
-                        }
+                    onPanelToggleRequested: root.controlCenterVisible = !root.controlCenterVisible
+                    onTvToggleRequested: {
+                        root.controlCenterVisible = false;
+                        if (!root.tvMode) { root.page = "apps"; root.toggleTv(); }
+                        else root.toggleTv();
                     }
-                    Item {
-                        width: 143; height: 44
-                        Text {
-                            anchors.centerIn: parent; text: "Acerca de"
-                            color: root.page === "about" ? "white" : root.subText
-                            font.pixelSize: 14; font.bold: root.page === "about"
-                            font.family: "Sans Serif"
-                        }
-                        MouseArea {
-                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                            onClicked: { root.page = "about"; }
-                        }
+                    onGrandeToggleRequested: {
+                        root.controlCenterVisible = false;
+                        root.toggleTv();
                     }
+                    onSearchPillRequested: root.focusSearch()
+                    onIaRequested: {
+                        root.controlCenterVisible = false;
+                        root.page = "ia";
+                        root.refreshIaStatus();
+                    }
+                    onWifiToggleRequested: bridge.toggleWifi()
+                    onSoundToggleRequested: bridge.toggleMute()
+                    onThemePreviewRequested: root.applyThemeTokens(theme)
+                    onThemeApplyRequested: root.applyThemeId(theme)
+                    onWelcomeRequested: root.openWelcome(false)
                 }
             }
 
@@ -1718,7 +2798,7 @@ Window {
                             MouseArea {
                                 id: geminiBtnMouse
                                 anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                onClicked: { bridge.launchApp("sofia-gemini"); Qt.quit(); }
+                                onClicked: root.launchAppStay("sofia-gemini")
                             }
                         }
 
@@ -1739,6 +2819,9 @@ Window {
                         apps: root.shelfApps
                         tier: root.perfTier
                         tvMode: root.tvMode
+                        themeAccent: root.themeAccent
+                        radiusScale: root.themeRadiusScale
+                        iconRadiusFactor: root.themeRadiusFactor
                         active: root.focusZone === "shelf"
                         onAppHovered: {
                             root.focusZone = "shelf";
@@ -1748,8 +2831,7 @@ Window {
                             glowTimer.restart();
                         }
                         onAppActivated: {
-                            bridge.launchApp(app.id);
-                            Qt.quit();
+                            root.launchAppStay(app.id);
                         }
                         Connections {
                             target: shelfRow
@@ -1768,8 +2850,8 @@ Window {
                         id: grid
                         visible: !root.filesOnly
                         Layout.fillWidth: true; Layout.fillHeight: true
-                        cellWidth: root.tvMode ? 208 : 180
-                        cellHeight: root.tvMode ? 204 : 176
+                        cellWidth: (root.tvMode ? 208 : 180) * root.iconScaleFactor
+                        cellHeight: (root.tvMode ? 204 : 176) * root.iconScaleFactor
                         clip: true
                         model: root.filtered
                         currentIndex: 0
@@ -1790,14 +2872,17 @@ Window {
 
                             FocusCard {
                                 anchors.centerIn: parent
-                                width: root.tvMode ? 192 : 164
-                                height: root.tvMode ? 188 : 160
+                                width: (root.tvMode ? 192 : 164) * root.iconScaleFactor
+                                height: (root.tvMode ? 188 : 160) * root.iconScaleFactor
                                 variant: "grid"
                                 appName: root.displayName(modelData)
                                 iconName: modelData.icon ? modelData.icon : ""
                                 focused: root.focusZone === "grid" && GridView.isCurrentItem
                                 tier: root.perfTier
                                 tvMode: root.tvMode
+                                radiusScale: root.themeRadiusScale
+                                iconRadiusFactor: root.themeRadiusFactor
+                                accentRing: root.themeAccent
                                 onHovered: {
                                     root.focusZone = "grid";
                                     grid.currentIndex = index;
@@ -1807,8 +2892,7 @@ Window {
                                 }
                                 onActivated: {
                                     grid.currentIndex = index;
-                                    bridge.launchApp(modelData.id);
-                                    Qt.quit();
+                                    root.launchAppStay(modelData.id);
                                 }
                             }
                         }
@@ -1872,8 +2956,10 @@ Window {
                                         anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                         onClicked: {
                                             if (typeof bridge !== "undefined" && bridge &&
-                                                typeof bridge.openLocalFile === "function")
+                                                typeof bridge.openLocalFile === "function") {
                                                 bridge.openLocalFile(modelData.path);
+                                                if (root.tvMode) lowerAfterLaunchTimer.restart();
+                                            }
                                         }
                                     }
 
@@ -2500,6 +3586,19 @@ Window {
                                     }
                                 }
                                 Rectangle {
+                                    Layout.preferredWidth: modelData.fullscreen ? 140 : 156; Layout.preferredHeight: 36; radius: 18
+                                    color: "#283044"; border.color: root.cardBorder; border.width: 1
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.fullscreen ? "Ver en ventana" : "Pantalla completa"
+                                        color: root.inkText; font.pixelSize: 12; font.family: "Sans Serif"
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                        onClicked: bridge.toggleWindowFullscreen(modelData.id)
+                                    }
+                                }
+                                Rectangle {
                                     Layout.preferredWidth: 92; Layout.preferredHeight: 36; radius: 18
                                     color: "#283044"; border.color: root.cardBorder; border.width: 1
                                     Text {
@@ -2736,11 +3835,90 @@ Window {
                                         var nv = !root.tvHomePref;
                                         if (bridge.setTvHomePref(nv)) {
                                             root.tvHomePref = nv;
+                                            if (typeof bridge.homeMode === "string")
+                                                root.homeModePref = bridge.homeMode;
                                             if (nv) {
-                                                if (!root.tvMode) { root.tvMode = true; root.showFullScreen(); }
+                                                if (!root.tvMode) { root.tvMode = true; root.enterHomeFullscreen(); }
                                             } else if (root.tvMode) {
-                                                root.tvMode = false; root.showNormal();
+                                                root.tvMode = false; root.hide();
                                             }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Pantalla principal y tema (fusion home + themes):
+                    // 3-way homeMode selector + reopen the welcome.
+                    Rectangle {
+                        Layout.fillWidth: true; Layout.preferredHeight: 132; radius: 20
+                        color: root.cardColor; border.color: root.cardBorder; border.width: 1
+
+                        ColumnLayout {
+                            anchors.fill: parent; anchors.margins: 16; spacing: 10
+
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 2
+                                    Text {
+                                        text: "Pantalla principal y tema"
+                                        color: root.inkText
+                                        font.pixelSize: 16; font.bold: true; font.family: "Sans Serif"
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "Tema: " + root.themeNamePref + " · Al iniciar: " + root.homeModeLabel(root.homeModePref)
+                                        color: root.subText; font.pixelSize: 12; font.family: "Sans Serif"
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+                                Rectangle {
+                                    Layout.preferredWidth: 150; Layout.preferredHeight: 40; radius: 14
+                                    color: "#283044"
+                                    border.color: root.themeAccent; border.width: 1
+                                    scale: welcomeOpenMouse.pressed ? 0.97 : 1.0
+                                    Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "Elegir de nuevo"
+                                        color: "white"; font.pixelSize: 13; font.bold: true
+                                        font.family: "Sans Serif"
+                                    }
+                                    MouseArea {
+                                        id: welcomeOpenMouse
+                                        anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.openWelcome(false)
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 10
+                                Repeater {
+                                    model: [
+                                        { id: "tv", label: "Modo TV" },
+                                        { id: "fusion", label: "Inicio" },
+                                        { id: "classic", label: "Escritorio clásico" }
+                                    ]
+                                    delegate: Rectangle {
+                                        Layout.fillWidth: true; Layout.preferredHeight: 38; radius: 14
+                                        color: root.homeModePref === modelData.id ? root.themeAccent : "#283044"
+                                        border.color: root.cardBorder; border.width: 1
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: modelData.label
+                                            color: "white"
+                                            font.pixelSize: 13
+                                            font.bold: root.homeModePref === modelData.id
+                                            font.family: "Sans Serif"
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent; hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.setHomeModeAndEnter(modelData.id)
                                         }
                                     }
                                 }
@@ -2783,6 +3961,409 @@ Window {
                     }
 
                     Item { Layout.fillHeight: true }
+                }
+            }
+
+            // ---- Page: Personalizar ----
+            Item {
+                Layout.fillWidth: true; Layout.fillHeight: true
+                visible: root.page === "pers"
+
+                ScrollView {
+                    anchors.fill: parent
+                    clip: true
+                    ColumnLayout {
+                        width: parent.width
+                        spacing: 14
+
+                        Text {
+                            text: "Personalizar"
+                            color: root.inkText; font.pixelSize: 20; font.bold: true
+                            font.family: "Sans Serif"
+                        }
+
+                        Text {
+                            text: "Pantalla principal"
+                            color: root.subText; font.pixelSize: 14; font.bold: true
+                            font.family: "Sans Serif"
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 12
+                            Repeater {
+                                model: [
+                                    { id: "tv", label: "Pantalla TV", desc: "Estantería a pantalla completa" },
+                                    { id: "fusion", label: "Pantalla Hogar", desc: "Inicio fusionado con dock" },
+                                    { id: "classic", label: "Escritorio clásico", desc: "Plasma de siempre" }
+                                ]
+                                delegate: Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 84
+                                    radius: 16
+                                    color: root.homeModePref === modelData.id ? root.themeAccent : "#1F2739"
+                                    border.color: "#33FFFFFF"; border.width: 1
+                                    ColumnLayout {
+                                        anchors.centerIn: parent
+                                        spacing: 4
+                                        Text {
+                                            Layout.alignment: Qt.AlignHCenter
+                                            text: modelData.label
+                                            color: "white"; font.pixelSize: 15; font.bold: true
+                                            font.family: "Sans Serif"
+                                        }
+                                        Text {
+                                            Layout.alignment: Qt.AlignHCenter
+                                            text: modelData.desc
+                                            color: "#E8EEFF"; font.pixelSize: 11
+                                            font.family: "Sans Serif"
+                                        }
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.applyHomeModeUI(modelData.id, true)
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: "Tema"
+                            color: root.subText; font.pixelSize: 14; font.bold: true
+                            font.family: "Sans Serif"
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 158
+                            radius: 16
+                            color: "#151C2B"; border.color: root.cardBorder; border.width: 1
+                            ListView {
+                                id: persGallery
+                                anchors.fill: parent
+                                anchors.margins: 10
+                                orientation: ListView.Horizontal
+                                spacing: 12
+                                clip: true
+                                model: root.themesList
+                                currentIndex: root.persThemeIdx
+                                delegate: ThemeCard {
+                                    themeObj: modelData
+                                    selected: index === root.persThemeIdx
+                                    applied: modelData.id === root.themePrefId
+                                    tier: root.perfTier
+                                    fontScale: root.themeFontScale
+                                    onHovered: root.persPreviewTheme(index)
+                                    onClicked: root.persPreviewTheme(index)
+                                }
+                            }
+                        }
+                        RowLayout {
+                            spacing: 10
+                            Repeater {
+                                model: ["#388CF8", "#7A3FF2", "#FF5F9E", "#1FB6D8", "#FF8A3D", "#2DBE8A", "#E5484D", "#FFD166"]
+                                delegate: Rectangle {
+                                    width: 30; height: 30; radius: 15
+                                    color: modelData
+                                    border.color: root.persAccentPreview === modelData ? "white" : "#33FFFFFF"
+                                    border.width: root.persAccentPreview === modelData ? 2 : 1
+                                    MouseArea {
+                                        anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.persPreviewAccent(modelData)
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                visible: root.persAccentPreview !== ""
+                                Layout.preferredWidth: 132; Layout.preferredHeight: 36; radius: 18
+                                color: "#283044"; border.color: root.cardBorder; border.width: 1
+                                Text {
+                                    anchors.centerIn: parent; text: "Aplicar acento"
+                                    color: root.inkText; font.pixelSize: 12; font.family: "Sans Serif"
+                                }
+                                MouseArea {
+                                    anchors.fill: parent; hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.persApplyAccent()
+                                }
+                            }
+                            Rectangle {
+                                Layout.preferredWidth: 168; Layout.preferredHeight: 36; radius: 18
+                                color: "#283044"; border.color: root.cardBorder; border.width: 1
+                                Text {
+                                    anchors.centerIn: parent; text: "Derivar del fondo"
+                                    color: root.inkText; font.pixelSize: 12; font.family: "Sans Serif"
+                                }
+                                MouseArea {
+                                    anchors.fill: parent; hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.persDeriveAccent()
+                                }
+                            }
+                        }
+                        RowLayout {
+                            spacing: 10
+                            Rectangle {
+                                Layout.preferredWidth: 120; Layout.preferredHeight: 38; radius: 19
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: root.sofiaBlue }
+                                    GradientStop { position: 1.0; color: root.sofiaViolet }
+                                }
+                                Text {
+                                    anchors.centerIn: parent; text: "Aplicar tema"
+                                    color: "white"; font.pixelSize: 13; font.bold: true
+                                    font.family: "Sans Serif"
+                                }
+                                MouseArea {
+                                    anchors.fill: parent; hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.persApplyTheme()
+                                }
+                            }
+                            Rectangle {
+                                visible: root.themeBeforePreview !== ""
+                                Layout.preferredWidth: 176; Layout.preferredHeight: 38; radius: 19
+                                color: "#283044"; border.color: root.cardBorder; border.width: 1
+                                Text {
+                                    anchors.centerIn: parent; text: "Deshacer tema anterior"
+                                    color: root.inkText; font.pixelSize: 12; font.family: "Sans Serif"
+                                }
+                                MouseArea {
+                                    anchors.fill: parent; hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.persUndoTheme()
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: "Forma de iconos"
+                            color: root.subText; font.pixelSize: 14; font.bold: true
+                            font.family: "Sans Serif"
+                        }
+                        RowLayout {
+                            spacing: 10
+                            Repeater {
+                                model: [
+                                    { k: "squircle", label: "Squircle" },
+                                    { k: "circle", label: "Círculo" },
+                                    { k: "square", label: "Cuadrado" }
+                                ]
+                                delegate: Rectangle {
+                                    Layout.preferredWidth: 120; Layout.preferredHeight: 36; radius: 18
+                                    color: root.persIconShape === modelData.k ? root.themeAccent : "#283044"
+                                    border.color: "#33FFFFFF"; border.width: 1
+                                    Text {
+                                        anchors.centerIn: parent; text: modelData.label
+                                        color: "white"; font.pixelSize: 12; font.bold: root.persIconShape === modelData.k
+                                        font.family: "Sans Serif"
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.persSetIconShape(modelData.k)
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: "Tamaño de iconos"
+                            color: root.subText; font.pixelSize: 14; font.bold: true
+                            font.family: "Sans Serif"
+                        }
+                        RowLayout {
+                            spacing: 10
+                            Repeater {
+                                model: [
+                                    { k: "large", label: "Grande" },
+                                    { k: "medium", label: "Mediano" },
+                                    { k: "small", label: "Pequeño" }
+                                ]
+                                delegate: Rectangle {
+                                    Layout.preferredWidth: 120; Layout.preferredHeight: 36; radius: 18
+                                    color: root.persIconSize === modelData.k ? root.themeAccent : "#283044"
+                                    border.color: "#33FFFFFF"; border.width: 1
+                                    Text {
+                                        anchors.centerIn: parent; text: modelData.label
+                                        color: "white"; font.pixelSize: 12; font.bold: root.persIconSize === modelData.k
+                                        font.family: "Sans Serif"
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.persSetIconSize(modelData.k)
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: "Dock y barra inferior"
+                            color: root.subText; font.pixelSize: 14; font.bold: true
+                            font.family: "Sans Serif"
+                        }
+                        RowLayout {
+                            spacing: 10
+                            Repeater {
+                                model: [
+                                    { k: "glass", label: "Cristal" },
+                                    { k: "solid", label: "Sólido" },
+                                    { k: "transparent", label: "Transparente" }
+                                ]
+                                delegate: Rectangle {
+                                    Layout.preferredWidth: 130; Layout.preferredHeight: 36; radius: 18
+                                    color: root.persDockStyle === modelData.k ? root.themeAccent : "#283044"
+                                    border.color: "#33FFFFFF"; border.width: 1
+                                    Text {
+                                        anchors.centerIn: parent; text: modelData.label
+                                        color: "white"; font.pixelSize: 12; font.bold: root.persDockStyle === modelData.k
+                                        font.family: "Sans Serif"
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.persSetDockStyle(modelData.k)
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: "Widgets del Inicio"
+                            color: root.subText; font.pixelSize: 14; font.bold: true
+                            font.family: "Sans Serif"
+                        }
+                        RowLayout {
+                            spacing: 10
+                            Repeater {
+                                model: [
+                                    { k: "clock", label: "Reloj" },
+                                    { k: "storage", label: "Almacenamiento" },
+                                    { k: "media", label: "Multimedia" }
+                                ]
+                                delegate: Rectangle {
+                                    Layout.preferredWidth: 150; Layout.preferredHeight: 36; radius: 18
+                                    color: root.persWidgetOn(modelData.k) ? root.themeAccent : "#283044"
+                                    border.color: "#33FFFFFF"; border.width: 1
+                                    Text {
+                                        anchors.centerIn: parent; text: modelData.label
+                                        color: "white"; font.pixelSize: 12; font.bold: root.persWidgetOn(modelData.k)
+                                        font.family: "Sans Serif"
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.persToggleWidget(modelData.k)
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: "Fondo de pantalla"
+                            color: root.subText; font.pixelSize: 14; font.bold: true
+                            font.family: "Sans Serif"
+                        }
+                        GridView {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 220
+                            cellWidth: 176; cellHeight: 112
+                            clip: true
+                            model: root.persWallpapers
+                            delegate: Item {
+                                width: 176; height: 112
+                                Rectangle {
+                                    anchors.fill: parent; anchors.margins: 4
+                                    radius: 12
+                                    color: "#151C2B"; clip: true
+                                    border.color: modelData.path === root.persWallpaperPath ? "#6AA6FF" : "#2B364E"
+                                    border.width: 2
+                                    Image {
+                                        anchors.fill: parent; anchors.margins: 2
+                                        source: "file://" + modelData.path
+                                        fillMode: Image.PreserveAspectCrop
+                                    }
+                                }
+                                Text {
+                                    anchors.bottom: parent.bottom
+                                    anchors.left: parent.left; anchors.right: parent.right
+                                    anchors.margins: 8
+                                    text: modelData.name
+                                    color: "white"; font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                    style: Text.Outline; styleColor: "#80000000"
+                                }
+                                MouseArea {
+                                    anchors.fill: parent; hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.persSelectWallpaper(modelData.path)
+                                }
+                            }
+                        }
+                        RowLayout {
+                            spacing: 10
+                            Rectangle {
+                                Layout.preferredWidth: 140; Layout.preferredHeight: 38; radius: 19
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: root.sofiaBlue }
+                                    GradientStop { position: 1.0; color: root.sofiaViolet }
+                                }
+                                Text {
+                                    anchors.centerIn: parent; text: "Aplicar fondo"
+                                    color: "white"; font.pixelSize: 13; font.bold: true
+                                    font.family: "Sans Serif"
+                                }
+                                MouseArea {
+                                    anchors.fill: parent; hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.persApplyWallpaper()
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: "Importar tema (archivo local)"
+                            color: root.subText; font.pixelSize: 14; font.bold: true
+                            font.family: "Sans Serif"
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            TextField {
+                                id: persImportField
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 38
+                                placeholderText: "/ruta/al/tema.zip"
+                                color: "white"; font.pixelSize: 13
+                                background: Rectangle {
+                                    color: "#283044"; radius: 12
+                                    border.color: "#2B364E"; border.width: 1
+                                }
+                            }
+                            Rectangle {
+                                Layout.preferredWidth: 104; Layout.preferredHeight: 38; radius: 19
+                                color: "#283044"; border.color: root.cardBorder; border.width: 1
+                                Text {
+                                    anchors.centerIn: parent; text: "Importar"
+                                    color: root.inkText; font.pixelSize: 13; font.bold: true
+                                    font.family: "Sans Serif"
+                                }
+                                MouseArea {
+                                    anchors.fill: parent; hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.persImportTheme(persImportField.text)
+                                }
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: "Seguridad: sin escritura en /usr ni /etc · los temas son solo datos (imagen+json validados; nada ejecutable) · sin editar archivos de configuración a mano (todo por operaciones validadas) · sin cambios de arranque (GRUB/Plymouth intactos) · sin descargas al importar (archivo local) · un tema inválido no toca el tema actual."
+                            color: root.faintText; font.pixelSize: 11
+                            font.family: "Sans Serif"
+                        }
+                    }
                 }
             }
 
@@ -3197,7 +4778,7 @@ Window {
 
                 Text {
                     Layout.minimumWidth: 0
-                    text: "\u2191\u2193\u2190\u2192 Moverse \u00b7 Enter Abrir \u00b7 / Buscar \u00b7 Alt+1-6 · F11 Modo TV · Esc Salir"
+                    text: "\u2191\u2193\u2190\u2192 Moverse \u00b7 Enter Abrir \u00b7 / Buscar \u00b7 Alt+1-8 · C Panel (en Inicio) · F11 Modo TV · Esc Salir"
                     color: root.faintText; font.pixelSize: 12; font.family: "Sans Serif"
                     elide: Text.ElideRight
                 }
@@ -3210,6 +4791,51 @@ Window {
                     id: statusLine
                     text: root.filtered.length + " de " + root.allApps.length + " aplicaciones"
                     color: root.faintText; font.pixelSize: 12; font.family: "Sans Serif"
+                }
+            }
+        }
+
+        // ---- Overlay: welcome decision (first run / reopen) ----
+        WelcomeChooser {
+            id: welcomeChooser
+            visible: root.welcomeVisible
+            themesList: root.themesList
+            currentMode: root.homeModePref
+            currentThemeId: root.themePrefId
+            tier: root.perfTier
+            accentColor: root.themeAccent
+            radiusFactor: root.themeRadiusFactor
+            fontScale: root.themeFontScale
+            onPreviewTheme: root.applyThemeTokens(theme)
+            onCancelled: {
+                root.welcomeVisible = false;
+                root.restoreAppliedTheme();
+                roadItem.forceActiveFocus();
+            }
+            onFinished: function(mode, themeId) {
+                var ok = true;
+                if (typeof bridge !== "undefined" && bridge
+                    && typeof bridge.applyWelcomePrefs === "function")
+                    ok = bridge.applyWelcomePrefs(mode, themeId);
+                if (!ok) {
+                    statusLine.text = "No se pudieron guardar las preferencias de inicio.";
+                    return;
+                }
+                root.homeModePref = mode;
+                root.themePrefId = themeId;
+                root.welcomeSeenPref = true;
+                root.tvHomePref = (mode === "tv");
+                root.loadThemeTokens();
+                root.refreshThemesList();
+                root.welcomeVisible = false;
+                if (mode === "tv") {
+                    root.page = "apps";
+                    if (!root.tvMode) root.toggleTv();
+                } else if (mode === "fusion") {
+                    root.page = "inicio";
+                    if (!root.tvMode) root.toggleTv();
+                } else {
+                    Qt.quit();
                 }
             }
         }
@@ -3482,7 +5108,7 @@ Window {
                                     anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                     onClicked: {
                                         root.organizeConfirmVisible = false;
-                                        bridge.launchApp("sofia-organize-desktop");
+                                        root.launchAppStay("sofia-organize-desktop");
                                     }
                                 }
                             }

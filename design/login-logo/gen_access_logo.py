@@ -333,7 +333,9 @@ def grub_wordmark_placement(strip):
     bw = bbox[2] - bbox[0]
     bh = bbox[3] - bbox[1]
     tile_bottom = GRUB_TILE_CY + GRUB_TILE // 2
-    word_top = tile_bottom + 14
+    # Gap 14 -> 4 (wordmark nudged UP 10px, 2026-12-12 GRUB overlap
+    # fix): letters must clear the boot_menu highlight at top 52%.
+    word_top = tile_bottom + 4
     word_w = 236
     scale = word_w / float(bw)
     while word_top + bh * scale > 246 and word_w > 80:

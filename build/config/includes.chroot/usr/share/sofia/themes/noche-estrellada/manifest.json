@@ -1,0 +1,16 @@
+{
+  "id": "noche-estrellada",
+  "name_es": "Noche Estrellada",
+  "author": "SofIA",
+  "version": "1.0",
+  "description_es": "Índigo profundo, iconos cuadrados, cristal.",
+  "wallpaper": "wallpaper.jpg",
+  "accentSeed": "#9B7BFF",
+  "iconShape": "square",
+  "iconTint": null,
+  "dockStyle": "glass",
+  "widgetOpacity": 0.85,
+  "shelfStops": ["#9B7BFF", "#5A4BD1", "#FF8FB0"],
+  "radiusScale": 1.05,
+  "fontScale": 1.0
+}

@@ -1,6 +1,81 @@
 #!/bin/sh
-# Modo TV al iniciar: wait briefly for the Plasma session/panel to
-# settle, then open the Shell fullscreen (the binary itself exits
-# immediately when the tvHome pref is off in ~/.config/sofia/shell.json).
-sleep 4
-exec /usr/bin/sofia-shell --tv-home "$@"
+# Home-mode launcher (fusion home SS5/SS12.5): wait briefly for the
+# Plasma session/panel to settle, then open the Shell according to
+# the saved homeMode in ~/.config/sofia/shell.json:
+#   tv      -> --tv-home      (fullscreen TV shelf)
+#   fusion  -> --fusion-home  (fullscreen Inicio; Esc drops to window)
+#   classic -> do not launch (the classic desktop stays in charge)
+#   undecided (first run, no homeMode and no legacy tvHome)
+#           -> plain launch in a window; the welcome decides once
+#              and enters the chosen mode immediately.
+# Legacy tvHome (pre-homeMode) maps true->tv / false->classic here
+# too, mirroring the bridge migration; the binary repeats the same
+# gating, so a stale wrapper decision can never open the wrong mode.
+# Readiness poll (was: sleep 4): esperar a que KWin responda y haya
+# al menos una ventana (panel/desktop), chequeando cada 100 ms,
+# máximo ~4 s. Lanzar apenas esté listo: mientras esperamos en
+# silencio se ve el escritorio Plasma pelado (flash prohibido, R1).
+if [ -n "${DISPLAY:-}" ] && command -v wmctrl >/dev/null 2>&1; then
+  i=0
+  while [ $i -lt 40 ]; do
+    nwin=$(wmctrl -l 2>/dev/null | grep -c . || true)
+    [ "${nwin:-0}" -ge 1 ] && break
+    sleep 0.1; i=$((i+1))
+  done
+else
+  sleep 4
+fi
+pref="${HOME:-/home/user}/.config/sofia/shell.json"
+mode=""
+if [ -f "$pref" ]; then
+  if command -v python3 >/dev/null 2>&1; then
+    mode=$(python3 -c 'import json,sys
+try:
+    d=json.load(open(sys.argv[1]))
+except Exception:
+    d={}
+m=d.get("homeMode") or ""
+if not m:
+    t=d.get("tvHome")
+    m="tv" if t is True else ("classic" if t is False else "")
+print(m)' "$pref" 2>/dev/null || true)
+  fi
+  if [ -z "$mode" ]; then
+    if grep -q '"tvHome"[[:space:]]*:[[:space:]]*true' "$pref" 2>/dev/null; then
+      mode="tv"
+    elif grep -q '"tvHome"[[:space:]]*:[[:space:]]*false' "$pref" 2>/dev/null; then
+      mode="classic"
+    fi
+  fi
+fi
+# Capas absolutas: en tv/fusion el panel Plasma no debe asomar
+# (esto es el escritorio del sistema, no una ventana sobre otro).
+# visibility=2 (windows-cover) en plasmashellrc; si plasmashell
+# ya estaba corriendo aplica en su próximo arranque.
+if [ "$mode" = "tv" ] || [ "$mode" = "fusion" ]; then
+  if command -v kwriteconfig5 >/dev/null 2>&1; then
+    kwriteconfig5 --file plasmashellrc --group PlasmaViews --group "Panel 2" --key visibility 2 2>/dev/null || true
+    kwriteconfig5 --file plasmashellrc --group PlasmaViews --group "Panel 2" --key floating 1 2>/dev/null || true
+    kwriteconfig5 --file plasmashellrc --group PlasmaViews --group "Panel 2" --key opacityMode 2 2>/dev/null || true
+    kwriteconfig5 --file plasmashellrc --group PlasmaViews --group "Panel 2" --key thickness 48 2>/dev/null || true
+  fi
+fi
+
+# Compositor XRender (2D): el backend OpenGL con llvmpipe se cae
+# con apps GL (Weston/Gwenview) y deja la pantalla en negro en VM.
+# Aplica a cuentas existentes en su proximo inicio de sesion.
+kwriteconfig5 --file kwinrc --group Compositing --key Backend XRender 2>/dev/null || true
+
+# Capas absolutas: en tv/fusion/bienvenida no corre plasmashell
+# (la Shell ES el escritorio, sin otro escritorio debajo).
+# El modewatch autostart lo mantiene en el tiempo.
+if [ "$mode" != "classic" ]; then
+  systemctl --user stop plasma-plasmashell.service 2>/dev/null || true
+fi
+
+case "$mode" in
+  tv)      exec /usr/bin/sofia-shell --tv-home "$@" ;;
+  fusion)  exec /usr/bin/sofia-shell --fusion-home "$@" ;;
+  classic) exit 0 ;;
+  *)       exec /usr/bin/sofia-shell "$@" ;;
+esac

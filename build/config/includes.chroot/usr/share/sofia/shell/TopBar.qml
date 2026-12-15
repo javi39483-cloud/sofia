@@ -12,11 +12,15 @@ RowLayout {
     property string clockText: "--:--"
     property string dateText: ""
     property bool tvMode: false
+    property color accentColor: "#388CF8"
+    property bool showControlButton: false
     property alias searchField: searchFieldInner
 
     signal searchDown
     signal tvToggled
     signal closeClicked
+    signal controlToggled
+    signal viewCycleRequested
 
     spacing: 16
 
@@ -49,7 +53,7 @@ RowLayout {
     Rectangle {
         Layout.fillWidth: true; Layout.preferredHeight: 46; radius: 23
         color: "#283044"
-        border.color: searchFieldInner.activeFocus ? "#388CF8" : "#1F2A3D"
+        border.color: searchFieldInner.activeFocus ? barRoot.accentColor : "#1F2A3D"
         border.width: searchFieldInner.activeFocus ? 2 : 1
         Text {
             x: 16; anchors.verticalCenter: parent.verticalCenter
@@ -86,11 +90,57 @@ RowLayout {
         }
     }
 
+    // Control Center toggle (Inicio only; key C does the same)
+    Rectangle {
+        Layout.preferredWidth: 92; Layout.preferredHeight: 38; radius: 19
+        visible: barRoot.showControlButton
+        color: "#151C2B"
+        border.color: "#2B364E"
+        border.width: 1
+        Text {
+            anchors.centerIn: parent
+            text: "Panel"
+            color: "#B8C2D9"
+            font.pixelSize: 13; font.family: "Sans Serif"
+        }
+        MouseArea {
+            anchors.fill: parent; hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: barRoot.controlToggled()
+        }
+    }
+
+    // Quick view change (TV -> Fusion -> Classic cycle; Ctrl+Alt+V
+    // does the same from anywhere, including the classic desktop)
+    Rectangle {
+        Layout.preferredWidth: 124; Layout.preferredHeight: 38; radius: 19
+        color: "#151C2B"
+        border.color: "#2B364E"
+        border.width: 1
+        Rectangle {
+            anchors.fill: parent; radius: 19
+            color: viewMouse.pressed ? "#33FFFFFF" : (viewMouse.containsMouse ? "#26FFFFFF" : "transparent")
+        }
+        Text {
+            anchors.centerIn: parent
+            text: "Cambiar vista"
+            color: "#E8EEFF"
+            font.pixelSize: 13; font.bold: true
+            font.family: "Sans Serif"
+        }
+        MouseArea {
+            id: viewMouse
+            anchors.fill: parent; hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: barRoot.viewCycleRequested()
+        }
+    }
+
     // Modo TV toggle (explicit fullscreen, never automatic)
     Rectangle {
         Layout.preferredWidth: 104; Layout.preferredHeight: 38; radius: 19
-        color: barRoot.tvMode ? "#388CF8" : "#151C2B"
-        border.color: barRoot.tvMode ? "#388CF8" : "#2B364E"
+        color: barRoot.tvMode ? barRoot.accentColor : "#151C2B"
+        border.color: barRoot.tvMode ? barRoot.accentColor : "#2B364E"
         border.width: 1
         Rectangle {
             anchors.fill: parent; radius: 19

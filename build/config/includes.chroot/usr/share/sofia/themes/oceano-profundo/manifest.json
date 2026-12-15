@@ -1,0 +1,16 @@
+{
+  "id": "oceano-profundo",
+  "name_es": "Océano Profundo",
+  "author": "SofIA",
+  "version": "1.0",
+  "description_es": "Azul petróleo oscuro, iconos redondos y dock sólido.",
+  "wallpaper": "wallpaper.jpg",
+  "accentSeed": "#1FB6D8",
+  "iconShape": "circle",
+  "iconTint": null,
+  "dockStyle": "solid",
+  "widgetOpacity": 0.95,
+  "shelfStops": ["#1FB6D8", "#0B6FA4", "#14457E"],
+  "radiusScale": 1.0,
+  "fontScale": 1.0
+}

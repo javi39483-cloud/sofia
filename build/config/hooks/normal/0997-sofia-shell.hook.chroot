@@ -10,16 +10,38 @@ set -eu
 SRC=/usr/share/sofia/shell/main.cpp
 QML=/usr/share/sofia/shell/main.qml
 OUT=/usr/bin/sofia-shell
-for f in "$SRC" "$QML" /usr/share/sofia/shell/FocusCard.qml /usr/share/sofia/shell/ShelfRow.qml /usr/share/sofia/shell/AmbientGlow.qml /usr/share/sofia/shell/TopBar.qml /usr/share/applications/sofia-shell.desktop /usr/share/sofia/apps.json; do
+for f in "$SRC" "$QML" /usr/share/sofia/shell/FocusCard.qml /usr/share/sofia/shell/ShelfRow.qml /usr/share/sofia/shell/AmbientGlow.qml /usr/share/sofia/shell/TopBar.qml /usr/share/sofia/shell/InicioPage.qml /usr/share/sofia/shell/SquircleTile.qml /usr/share/sofia/shell/HomeDock.qml /usr/share/sofia/shell/ControlCenter.qml /usr/share/sofia/shell/AppLibraryView.qml /usr/share/sofia/shell/ThemeCard.qml /usr/share/sofia/shell/WelcomeChooser.qml /usr/share/sofia/shell/view_listener.cpp /usr/local/bin/sofia-view-cycle /usr/share/sofia/tools/sofia_theme.py /usr/share/applications/sofia-shell.desktop /usr/share/sofia/apps.json; do
   if [ ! -f "$f" ]; then
     echo "E: genesis shell: required file missing: $f" >&2
     exit 1
   fi
 done
+# Fusion home themes: every builtin pack must carry its manifest (and
+# the default pack must validate with the shipped helper).
+theme_count=0
+for d in /usr/share/sofia/themes/*/; do
+  if [ ! -f "$d/manifest.json" ]; then
+    echo "E: sofia-shell: theme pack without manifest.json: $d" >&2
+    exit 1
+  fi
+  theme_count=$((theme_count + 1))
+done
+if [ "$theme_count" -lt 1 ]; then
+  echo "E: sofia-shell: no builtin themes shipped" >&2
+  exit 1
+fi
+if command -v python3 >/dev/null 2>&1; then
+  python3 /usr/share/sofia/tools/sofia_theme.py validate \
+    /usr/share/sofia/themes/amanecer-sofia >/dev/null || {
+    echo "E: sofia-shell: builtin default theme failed validation" >&2
+    exit 1
+  }
+fi
+echo "sofia-shell: $theme_count builtin theme pack(s) present"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends g++ qtbase5-dev qtdeclarative5-dev
+apt-get install -y -qq --no-install-recommends g++ qtbase5-dev qtdeclarative5-dev libkf5globalaccel-dev
 
 WORK=$(mktemp -d)
 cp "$SRC" "$WORK/main.cpp"
@@ -38,10 +60,25 @@ g++ -O2 -std=c++17 -fPIC \
   main.cpp -o "$OUT" \
   -lQt5Qml -lQt5Quick -lQt5Gui -lQt5Core
 chmod 755 "$OUT"
+# View-cycle listener (Ctrl+Alt+V via KGlobalAccel; runtime lib
+# already ships with Plasma, -dev headers purged below).
+g++ -O2 -std=c++17 -fPIC \
+  -I/usr/include/KF5/KGlobalAccel \
+  -I/usr/include/x86_64-linux-gnu/qt5 \
+  -I/usr/include/x86_64-linux-gnu/qt5/QtCore \
+  -I/usr/include/x86_64-linux-gnu/qt5/QtGui \
+  -I/usr/include/x86_64-linux-gnu/qt5/QtWidgets \
+  -I/usr/include/x86_64-linux-gnu/qt5/QtDBus \
+  /usr/share/sofia/shell/view_listener.cpp -o /usr/bin/sofia-view-listener \
+  -lKF5GlobalAccel -lQt5Gui -lQt5Core -lQt5Widgets -lQt5DBus
+chmod 755 /usr/bin/sofia-view-listener
+# Regenerate the MIME cache so the shipped Android bundle glob
+# types (sofia-bundles.xml) resolve for Dolphin double-click.
+update-mime-database /usr/share/mime >/dev/null 2>&1 || true
 cd /
 rm -rf "$WORK"
 
-apt-get purge -y -qq g++ qtbase5-dev qtdeclarative5-dev >/dev/null 2>&1 || true
+apt-get purge -y -qq g++ qtbase5-dev qtdeclarative5-dev libkf5globalaccel-dev >/dev/null 2>&1 || true
 apt-get autoremove -y -qq --purge >/dev/null 2>&1 || true
 apt-get clean >/dev/null 2>&1 || true
 
@@ -58,6 +95,16 @@ if dpkg-query -W -f='${Status}' g++ 2>/dev/null | grep -q "install ok installed"
   echo "E: genesis shell: g++ still installed after purge" >&2
   exit 1
 fi
+if [ ! -x /usr/bin/sofia-view-listener ]; then
+  echo "E: genesis shell: sofia-view-listener missing after build" >&2
+  exit 1
+fi
+if ldd /usr/bin/sofia-view-listener 2>/dev/null | grep -qi qt6; then
+  echo "E: genesis shell: Qt6 leaked into sofia-view-listener" >&2
+  exit 1
+fi
 echo "genesis shell: sofia-shell built (Qt5 runtime only, build deps purged)"
+echo "genesis shell: sofia-view-listener built (KF5GlobalAccel runtime only)"
 ldd "$OUT" | grep -E 'Qt5(Qml|Quick|Gui|Core)' || true
+ldd /usr/bin/sofia-view-listener | grep -E 'KF5GlobalAccel|Qt5(Gui|Core|Widgets|DBus)' || true
 exit 0

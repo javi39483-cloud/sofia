@@ -12,7 +12,7 @@
   ],
   "policies": [
     { "action": "plugin.use", "resource": "*", "effect": "deny" },
-    { "action": "skill.use", "resource": "*", "effect": "deny" },
+    { "action": "skill.use", "resource": "*", "effect": "allow" },
     { "action": "skill.use", "resource": "sofia-*", "effect": "allow" }
   ],
   "agent": {

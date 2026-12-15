@@ -48,6 +48,10 @@ if waydroid status 2>/dev/null | grep -q "Session:[[:space:]]*RUNNING"; then
 fi
 
 # --- Resolve a Wayland display socket -------------------------------
+# Phone frame defaults (recomputed from xdpyinfo when weston is
+# started below): portrait output so Android apps present
+# phone-sized instead of sprawling across the whole screen.
+SW=1280; SH=800; PW=360; PH=680
 SOCK=""
 if [ -n "${WAYLAND_DISPLAY:-}" ]; then
   case "$WAYLAND_DISPLAY" in
@@ -77,15 +81,26 @@ if [ -z "$SOCK" ]; then
     err "weston (nested compositor) not found; Waydroid needs a Wayland compositor."
     exit 1
   }
-  err "starting nested weston on X11 (socket wayland-sofia)..."
+  # Phone frame: portrait weston output scaled to the X11 screen
+  # (height = screen - 160, width = height * 1080/2340 clamped).
+  # Android follows the host output size, so apps open
+  # phone-sized and centered instead of fullscreen sprawl; the
+  # bar's "Pantalla completa" button toggles real fullscreen.
+  if command -v xdpyinfo >/dev/null 2>&1; then
+    DIMS=$(xdpyinfo 2>/dev/null | awk '/dimensions:/{print $2; exit}')
+    case "$DIMS" in *x*) SW=${DIMS%x*}; SH=${DIMS#*x};; esac
+  fi
+  PH=$((SH - 160)); [ "$PH" -lt 480 ] && PH=480; [ "$PH" -gt 900 ] && PH=900
+  PW=$((PH * 462 / 1000)); [ "$PW" -lt 270 ] && PW=270; [ "$PW" -gt 520 ] && PW=520
+  err "starting nested weston on X11 (socket wayland-sofia) phone-frame ${PW}x${PH} from screen ${SW}x${SH}..."
   # NOTE: do NOT pass --shell=desktop-shell: on bookworm's weston
   # 10.0.1 that makes it look for a module literally named
   # ".../weston/desktop-shell" (no .so suffix) and it dies at
   # startup (verified in QEMU 2026-12-12). The default shell IS
   # desktop-shell (desktop-shell.so) and loads fine.
-  # --width/--height size the window (user can resize it).
+  # --width/--height size the window (user can resize/fullscreen it).
   nohup weston --backend=x11-backend.so --socket=wayland-sofia \
-    --width=1280 --height=800 \
+    --width=$PW --height=$PH \
     >> "$WESTON_LOG" 2>&1 &
   echo $! > "$WESTON_PIDFILE"
   i=0
@@ -112,6 +127,15 @@ WAYLAND_DISPLAY="$SOCK" setsid nohup waydroid session start >> "$SESS_LOG" 2>&1 
 i=0
 while [ $i -lt 90 ]; do
   if waydroid status 2>/dev/null | grep -q "Session:[[:space:]]*RUNNING"; then
+    # Center the phone frame over the work area (best effort;
+    # the shipped kwinrulesrc rule also frames Weston windows).
+    if command -v wmctrl >/dev/null 2>&1; then
+      PX=$(( (SW - PW) / 2 )); PY=$(( (SH - 56 - PH) / 2 ))
+      [ "$PY" -lt 0 ] && PY=0
+      sleep 1
+      wmctrl -r "Weston Compositor" -e 0,$PX,$PY,$PW,$PH >/dev/null 2>&1 || true
+      err "phone frame positioned ${PW}x${PH} at ${PX},${PY}"
+    fi
     echo "sofia-waydroid-start: session RUNNING"
     waydroid status 2>/dev/null || true
     exit 0

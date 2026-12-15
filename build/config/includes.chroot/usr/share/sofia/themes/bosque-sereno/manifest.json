@@ -1,0 +1,16 @@
+{
+  "id": "bosque-sereno",
+  "name_es": "Bosque Sereno",
+  "author": "SofIA",
+  "version": "1.0",
+  "description_es": "Verde azulado sereno, dock flotante.",
+  "wallpaper": "wallpaper.jpg",
+  "accentSeed": "#2DBE8A",
+  "iconShape": "squircle",
+  "iconTint": null,
+  "dockStyle": "floating",
+  "widgetOpacity": 0.88,
+  "shelfStops": ["#2DBE8A", "#1FA97A", "#388CF8"],
+  "radiusScale": 1.0,
+  "fontScale": 1.0
+}

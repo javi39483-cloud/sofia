@@ -1,0 +1,1013 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SofIA Inicio — prototipo fusión (staging)</title>
+<style>
+  /* Tokens heredados: login-logo DESIGN.md + shell main.qml. --accent deriva del fondo (demo). */
+  :root{
+    --blue:#388CF8; --violet:#7A3FF2; --pink:#FF5F9E;
+    --accent:#388CF8; --accent2:#7A3FF2;
+    --ink:#FFFFFF; --sub:#DCE6FF; --faint:#B8C2D9;
+    --card:#1F2739; --border:#2B364E; --focus:#8FC0FF;
+    --ease-out:cubic-bezier(.23,1,.32,1);
+    --spring:cubic-bezier(.34,1.4,.64,1);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{font-family:"Segoe UI",system-ui,-apple-system,"Noto Sans",sans-serif;color:var(--ink);
+    background:radial-gradient(900px 520px at 12% 8%, rgba(122,63,242,.30), transparent 60%),
+               radial-gradient(820px 520px at 92% 92%, rgba(56,140,248,.24), transparent 60%),
+               linear-gradient(160deg,#141B33 0%, #0B1026 55%, #1A1233 100%);
+    overflow:hidden}
+  ::selection{background:var(--accent)}
+  .shell{position:relative;height:calc(100vh - 40px);margin:20px auto;max-width:1120px;border-radius:28px;
+    border:1px solid rgba(255,255,255,.22);overflow:hidden;display:flex;flex-direction:column;
+    box-shadow:0 30px 80px rgba(0,0,0,.55);transition:height .3s var(--ease-out),margin .3s var(--ease-out)}
+  body.fs .shell{height:100vh;margin:0;max-width:none;border-radius:0;border:none}
+  /* fondo "tapiz" de la ventana Inicio (en producto: wallpaper del escritorio) */
+  .wall{position:absolute;inset:0;z-index:0;transition:opacity .3s;
+    background:
+      radial-gradient(760px 420px at 85% -10%, color-mix(in srgb, var(--accent2) 60%, transparent), transparent 62%),
+      radial-gradient(680px 440px at -10% 105%, color-mix(in srgb, var(--accent) 55%, transparent), transparent 60%),
+      linear-gradient(165deg,#31478F 0%, #232F5C 48%, #3A2566 100%)}
+  .wall::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(6,10,24,.06),rgba(6,10,24,.22))}
+  .scrim{position:absolute;inset:0;z-index:1;background:linear-gradient(180deg,rgba(8,12,28,.10),rgba(8,12,28,.02) 40%,rgba(8,12,28,.20));pointer-events:none}
+
+  /* ── Arriba: At-a-Glance + píldora viva + burbujas ── */
+  header{position:relative;z-index:4;display:flex;align-items:flex-start;gap:16px;padding:14px 24px 2px}
+  .glance{line-height:1.12;min-width:210px}
+  .glance .date{font-size:19px;font-weight:650;letter-spacing:-.01em;text-shadow:0 1px 10px rgba(0,0,0,.45)}
+  .glance .wx{font-size:13px;color:var(--sub);margin-top:1px;text-shadow:0 1px 8px rgba(0,0,0,.5)}
+  .glance .clockline{font-size:24px;font-weight:750;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.12;text-shadow:0 1px 10px rgba(0,0,0,.45)}
+  .livepill{margin:2px auto 0;height:40px;border-radius:20px;border:1px solid rgba(255,255,255,.25);
+    background:rgba(10,14,28,.72);color:#fff;display:flex;align-items:center;gap:10px;padding:0 18px 0 14px;
+    font:600 13.5px inherit;cursor:pointer;max-width:380px}
+  .livepill:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  .livepill .bars{display:flex;gap:3px;align-items:flex-end;height:16px}
+  .livepill .bars i{width:3.5px;border-radius:2px;background:var(--accent);height:5px}
+  .livepill.playing .bars i{animation:eq 0.9s var(--ease-out) infinite alternate}
+  .livepill.playing .bars i:nth-child(2){animation-delay:.18s}.livepill.playing .bars i:nth-child(3){animation-delay:.36s}.livepill.playing .bars i:nth-child(4){animation-delay:.1s}
+  @keyframes eq{from{height:4px}to{height:16px}}
+  .livepill .st{color:var(--faint);font-weight:500}
+  .bubbles{display:flex;gap:8px;align-items:center;flex:none}
+  .bub{width:42px;height:42px;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(10,14,28,.66);
+    color:#fff;display:grid;place-items:center;cursor:pointer}
+  .bub.on{background:var(--accent);border-color:transparent}
+  .bub:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  .bub:active{transform:scale(.94)}
+  .avatar{width:42px;height:42px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;font-size:15px;
+    background:linear-gradient(135deg,var(--blue),var(--violet) 55%,var(--pink));border:2px solid rgba(255,255,255,.4)}
+  .close{width:42px;height:42px;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(10,14,28,.66);
+    color:#fff;font-size:17px;cursor:pointer;flex:none}
+  .close:active{transform:scale(.94)}
+
+  main{position:relative;z-index:3;flex:1;display:flex;flex-direction:column;padding:10px 28px 0;min-height:0}
+  /* ── Widgets (pila Android) ── */
+  .widgets{display:grid;grid-template-columns:1.35fr 1fr 1fr;gap:14px;margin-top:6px}
+  .widget{border-radius:22px;border:1px solid rgba(255,255,255,.20);padding:14px 18px;color:#fff;text-align:left;font-family:inherit;
+    background:rgba(16,22,42,var(--widget-alpha,.62));backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);
+    display:flex;flex-direction:column;justify-content:center;min-height:88px;cursor:pointer}
+  .widget:active{transform:scale(.985)}
+  .widget .k{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);font-weight:700}
+  .widget .t{font-size:17px;font-weight:700;letter-spacing:-.01em;margin-top:4px}
+  .widget .s{font-size:12.5px;color:var(--sub);margin-top:2px}
+  .widget .row{display:flex;align-items:center;gap:10px;margin-top:8px}
+  .playbtn{width:38px;height:38px;border-radius:50%;border:none;background:var(--accent);color:#fff;display:grid;place-items:center;cursor:pointer;flex:none}
+  .playbtn:active{transform:scale(.93)}
+  .storagebar{height:9px;border-radius:5px;background:rgba(255,255,255,.16);overflow:hidden;margin-top:9px}
+  .storagebar i{display:block;height:100%;background:var(--accent);border-radius:5px}
+  .widget .big{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+
+  /* ── Vistas: Inicio | Biblioteca ── */
+  .vrow{display:flex;align-items:center;gap:12px;margin:10px 2px 2px}
+  .vrow h2{font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin:0;font-weight:700}
+  .segmini{margin-left:auto;display:flex;background:rgba(10,14,28,.66);border:1px solid rgba(255,255,255,.22);border-radius:17px;padding:3px}
+  .segmini button{border:none;background:transparent;color:var(--sub);font:600 13px inherit;padding:7px 16px;border-radius:14px;cursor:pointer}
+  .segmini button[aria-selected="true"]{background:var(--accent);color:#fff}
+  .segmini button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+
+  /* ── Grilla squircle paginada ── */
+  .pages{flex:1;min-height:0;display:flex;flex-direction:column}
+  .track{flex:1;min-height:0;overflow:hidden;position:relative}
+  .page{position:absolute;inset:0;display:grid;grid-template-columns:repeat(6,1fr);grid-template-rows:repeat(2,auto);
+    align-content:center;gap:24px 10px;padding:6px 26px;transition:transform .34s var(--ease-out),opacity .3s var(--ease-out)}
+  .page.off-r{transform:translateX(56px);opacity:0;pointer-events:none}
+  .page.off-l{transform:translateX(-56px);opacity:0;pointer-events:none}
+  .app{background:transparent;border:none;color:#fff;font-family:inherit;cursor:pointer;border-radius:20px;
+    display:flex;flex-direction:column;align-items:center;gap:7px;padding:8px 4px 6px;min-height:0}
+  .app .sq{width:74px;height:74px;border-radius:27%;display:grid;place-items:center;position:relative;flex:none;
+    box-shadow:0 10px 24px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.35);
+    transition:transform .18s var(--ease-out)}
+  .app .lb{font-size:13px;line-height:1.2;text-align:center;font-weight:550;text-shadow:0 1px 8px rgba(0,0,0,.65);max-width:100%}
+  .app .run{position:absolute;left:50%;transform:translateX(-50%);bottom:5px;width:7px;height:7px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px rgba(10,14,28,.35)}
+  .app .bdg{position:absolute;top:-6px;right:-6px;min-width:21px;height:21px;border-radius:11px;background:#FF3B30;color:#fff;
+    font-size:11.5px;font-weight:800;display:grid;place-items:center;padding:0 5px;border:2px solid rgba(10,14,28,.55)}
+  .app.focused .sq{transform:scale(1.09);box-shadow:0 14px 32px rgba(0,0,0,.45),0 0 0 2.5px #fff,0 0 26px color-mix(in srgb,var(--accent) 55%,transparent)}
+  .app.focused .lb{font-weight:800}
+  body.tier-basic .app.focused .sq{box-shadow:0 0 0 2.5px #fff}
+  body.tier-basic .app.focused .sq{transform:scale(1.04)}
+  .app:active .sq{transform:scale(.95)}
+  .app:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+  .navbtn{position:absolute;top:50%;transform:translateY(-50%);z-index:3;width:44px;height:44px;border-radius:50%;
+    border:1px solid rgba(255,255,255,.25);background:rgba(10,14,28,.66);color:#fff;font-size:20px;cursor:pointer}
+  .navbtn.prev{left:0}.navbtn.next{right:0}
+  .navbtn:active{transform:translateY(-50%) scale(.94)}
+  .dots{display:flex;gap:8px;justify-content:center;align-items:center;padding:4px 0 2px;height:22px}
+  .dotb{width:9px;height:9px;border-radius:50%;border:none;background:rgba(255,255,255,.45);cursor:pointer;padding:0}
+  .dotb[aria-current="true"]{background:#fff;width:24px;border-radius:5px}
+  .empty{display:none;text-align:center;color:var(--sub);font-size:15px;padding:26px}
+  .empty.show{display:block}
+
+  /* ── Biblioteca: clusters ── */
+  .lib{display:none;grid-template-columns:repeat(2,1fr);gap:14px;padding:6px 26px 10px}
+  .lib.show{display:grid}
+  .cluster{border-radius:22px;border:1px solid rgba(255,255,255,.20);background:rgba(16,22,42,.62);
+    backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);padding:14px 16px;text-align:left;color:#fff;font-family:inherit;cursor:pointer;width:100%}
+  .cluster:active{transform:scale(.99)}
+  .cluster .ct{font-size:15px;font-weight:700;margin-bottom:9px}
+  .cluster .minis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  .cluster .mini{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;color:var(--sub)}
+  .cluster .msq{width:46px;height:46px;border-radius:27%;display:grid;place-items:center;box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+
+  /* ── Búsqueda inferior + dock ── */
+  .searchpill{position:relative;z-index:4;margin:4px 28px 0;height:48px;border-radius:24px;border:1px solid rgba(255,255,255,.28);
+    background:rgba(255,255,255,.94);display:flex;align-items:center;gap:11px;padding:0 20px;color:#22305A;
+    box-shadow:0 14px 34px rgba(0,0,0,.35)}
+  .searchpill:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+  .searchpill input{flex:1;background:transparent;border:none;outline:none;color:#16214A;font-size:16px;font-family:inherit}
+  .searchpill input::placeholder{color:#5A6B96}
+  .searchpill .sofiachip{margin-left:auto;display:flex;align-items:center;gap:7px;border:none;background:color-mix(in srgb,var(--accent) 16%,#fff);
+    color:#22305A;font:700 13px inherit;border-radius:16px;padding:7px 13px;cursor:pointer;flex:none}
+  .searchpill .sofiachip:active{transform:scale(.96)}
+  .dockwrap{position:relative;z-index:4;padding:10px 28px 8px}
+  .dock{display:flex;align-items:center;justify-content:center;gap:14px;border-radius:30px;border:1px solid rgba(255,255,255,.28);
+    background:rgba(28,36,62,.52);backdrop-filter:blur(22px) saturate(160%);-webkit-backdrop-filter:blur(22px) saturate(160%);
+    padding:12px 20px;box-shadow:0 18px 44px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.25)}
+  .dapp{position:relative;width:60px;height:60px;border-radius:27%;border:none;cursor:pointer;display:grid;place-items:center;
+    box-shadow:0 8px 20px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.35);transition:transform .16s var(--ease-out)}
+  .dapp:active{transform:scale(.93)}
+  .dapp:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+  .dapp .run{position:absolute;left:50%;transform:translateX(-50%);bottom:-9px;width:6px;height:6px;border-radius:50%;background:#fff}
+  .dapp .bdg{position:absolute;top:-6px;right:-6px;min-width:21px;height:21px;border-radius:11px;background:#FF3B30;color:#fff;font-size:11.5px;font-weight:800;display:grid;place-items:center;padding:0 5px;border:2px solid rgba(20,26,48,.7)}
+  .dsep{width:1px;height:52px;background:rgba(255,255,255,.3);margin:0 4px}
+  .dctrl{width:60px;height:60px;border-radius:27%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.14);color:#fff;
+    cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:700 10.5px inherit}
+  .dctrl:active{transform:scale(.93)}
+  .dctrl.on{background:var(--accent);border-color:transparent}
+  .dockcap{text-align:center;font-size:11px;color:var(--faint);margin-top:10px}
+  /* ── Barra inferior persistente (modos fullscreen; en producto: ventana
+     separada siempre arriba, visible con app al frente; chips = apps
+     alojadas, minimizada atenuada con badge) ── */
+  .bottombar{position:relative;z-index:9;margin:10px 0 0;height:56px;display:flex;align-items:center;gap:8px;padding:0 10px;
+    border-top:1px solid rgba(255,255,255,.28);background:rgba(31,39,57,.88);backdrop-filter:blur(18px) saturate(160%)}
+  body.tier-basic .bottombar{background:#1F2739;backdrop-filter:none;-webkit-backdrop-filter:none}
+  .bbbtn{height:38px;border-radius:12px;border:1px solid rgba(255,255,255,.3);background:#2B364E;color:#fff;
+    font:700 13px inherit;padding:0 14px;cursor:pointer;flex:none}
+  .bbchip{display:flex;align-items:center;gap:6px;height:38px;border-radius:12px;border:1px solid rgba(255,255,255,.3);
+    background:#26324A;color:#fff;padding:0 8px 0 6px;font-size:11px;position:relative;flex:none}
+  .bbchip .sq{width:22px;height:22px;border-radius:7px;background:var(--accent);display:grid;place-items:center;font-weight:800;font-size:12px}
+  .bbchip.min{opacity:.55}
+  .bbchip .minb{color:#FFD166;font-size:9px;font-weight:800}
+  .bbchip .x{position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:50%;background:rgba(0,0,0,.4);display:grid;place-items:center;font-size:11px;line-height:1}
+  .bbclock{margin-left:auto;color:#fff;font-weight:700;font-size:14px;flex:none;padding-right:4px}
+  .bbcap{text-align:center;font-size:11px;color:var(--faint);margin-top:8px}
+  /* ── App dentro de la capa (mock de estado): la app vive entre el
+     chrome superior y la barra inferior, sin decoraciones de ventana ── */
+  .layerapp{margin:14px 28px 0;border:1px solid rgba(255,255,255,.28);border-radius:18px;overflow:hidden;background:#0D1424}
+  .layerapp .latop{height:52px;display:flex;align-items:center;gap:10px;padding:0 14px;background:#151C2B;border-bottom:1px solid rgba(255,255,255,.18);color:#fff;font-weight:700;font-size:13px}
+  .layerapp .latop .lt{font-size:11px;color:var(--faint);font-weight:400}
+  .layerapp .labody{padding:16px;display:flex;justify-content:center;background:#101828}
+  .layerapp .calc{width:250px;border-radius:16px;background:#1B2436;border:1px solid rgba(255,255,255,.22);padding:14px}
+  .layerapp .cdisp{text-align:right;font-size:30px;color:#fff;padding:8px 4px 14px}
+  .layerapp .ckeys{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  .layerapp .ckey{height:38px;border-radius:11px;background:#26324A;color:#fff;display:grid;place-items:center;font-weight:700;font-size:14px}
+  .layerapp .ckey.op{background:var(--accent)}
+  .layerapp .labot{height:48px;display:flex;align-items:center;gap:8px;padding:0 10px;background:rgba(31,39,57,.92);border-top:1px solid rgba(255,255,255,.28)}
+
+  /* ── Panel de control (Centro de control / ajustes rápidos) ── */
+  .cc{position:absolute;top:74px;right:22px;width:392px;max-width:calc(100% - 44px);z-index:8;border-radius:28px;
+    border:1px solid rgba(255,255,255,.32);background:rgba(24,31,54,.72);backdrop-filter:blur(26px) saturate(160%);-webkit-backdrop-filter:blur(26px) saturate(160%);
+    box-shadow:0 30px 70px rgba(0,0,0,.55);padding:20px;transform-origin:top right;
+    transition:transform .3s var(--ease-out),opacity .24s var(--ease-out)}
+  .cc[hidden]{display:none}
+  .cc.closing{transform:scale(.94) translateY(-8px);opacity:0}
+  .cc h3{margin:0 0 3px;font-size:19px;letter-spacing:-.01em}
+  .cc .csub{font-size:12.5px;color:var(--sub);margin-bottom:14px}
+  .cctiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .tile{min-height:76px;border-radius:20px;border:1px solid rgba(255,255,255,.20);background:rgba(255,255,255,.08);color:#fff;
+    display:flex;align-items:center;gap:11px;padding:12px 14px;font-family:inherit;text-align:left;cursor:pointer}
+  .tile .ic{width:44px;height:44px;border-radius:50%;background:rgba(255,255,255,.14);display:grid;place-items:center;flex:none}
+  .tile.on .ic{background:var(--accent)}
+  .tile b{display:block;font-size:14.5px}
+  .tile span{display:block;font-size:12px;color:var(--sub);margin-top:1px}
+  .tile:disabled{opacity:.5;cursor:not-allowed}
+  .tile:active{transform:scale(.97)}
+  .tile:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  .sliderrow{margin-top:16px;display:flex;flex-direction:column;gap:12px}
+  .sld{display:flex;align-items:center;gap:12px;font-size:13px;font-weight:650}
+  .sld .tr{flex:1;height:34px;border-radius:17px;background:rgba(255,255,255,.14);position:relative;overflow:hidden}
+  .sld .fill{position:absolute;inset:0 auto 0 0;background:var(--accent);border-radius:17px}
+  .sld input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+  .sld .knob{position:absolute;top:50%;width:26px;height:26px;border-radius:50%;background:#fff;transform:translate(-50%,-50%);pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+  .cc .foot{margin-top:14px;font-size:11.5px;color:var(--faint)}
+
+  /* ── Barra de prototipo ── */
+  .hintbar{position:relative;z-index:4;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:0 26px 13px;font-size:12px;color:var(--faint)}
+  kbd{background:#24365E;color:#DCE6FF;border-radius:5px;padding:1px 6px;font:600 11px inherit}
+  .proto{margin-left:auto;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  .swatches{display:flex;gap:7px;align-items:center}
+  .sw{width:30px;height:30px;border-radius:50%;border:2px solid rgba(255,255,255,.4);cursor:pointer;padding:0}
+  .sw[aria-pressed="true"]{border-color:#fff;box-shadow:0 0 0 2px rgba(0,0,0,.35)}
+  .tierbtns{display:flex;gap:6px}
+  .tierbtns button,.fsbtn{border:1px solid var(--border);background:#151C2B;color:var(--sub);border-radius:14px;padding:5px 12px;font:600 12px inherit;cursor:pointer}
+  .tierbtns button[aria-pressed="true"],.fsbtn[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:transparent}
+  .toast{position:fixed;left:50%;bottom:30px;transform:translate(-50%,14px);z-index:20;background:#1F2739;border:1px solid var(--focus);
+    border-radius:16px;padding:12px 20px;font-size:14.5px;opacity:0;pointer-events:none;transition:opacity .18s var(--ease-out),transform .18s var(--ease-out);max-width:86vw;text-align:center}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+  /* ── Temas: forma de icono, estilo de dock, galería ── */
+  body.shape-circle .app .sq,body.shape-circle .dapp,body.shape-circle .dctrl,body.shape-circle .cluster .msq{border-radius:50%}
+  body.shape-square .app .sq,body.shape-square .dapp,body.shape-square .dctrl,body.shape-square .cluster .msq{border-radius:14%}
+  body.shape-squircle .app .sq,body.shape-squircle .dapp,body.shape-squircle .dctrl,body.shape-squircle .cluster .msq{border-radius:27%}
+  .dock{background:rgba(28,36,62,var(--widget-alpha,.52))}
+  body.dock-solid .dock{background:rgba(20,26,46,.96);backdrop-filter:none;-webkit-backdrop-filter:none}
+  body.dock-floating .dock{margin:0 22px;border-radius:40px;background:rgba(34,42,70,.58);box-shadow:0 26px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.3)}
+  .themesview{display:none;flex-direction:column;min-height:0}
+  .themesview.show{display:flex}
+  .themectl{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 26px 4px}
+  .themectl .tnote{font-size:12.5px;color:var(--sub);flex:1;min-width:220px}
+  .tbtn{border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#fff;border-radius:17px;padding:9px 16px;font:700 13px inherit;cursor:pointer}
+  .tbtn.primary{background:var(--accent);border-color:transparent}
+  .tbtn:disabled{opacity:.45;cursor:not-allowed}
+  .tbtn:active{transform:scale(.96)}
+  .tbtn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  .themectl input[type=text]{height:38px;border-radius:19px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.94);color:#16214A;padding:0 15px;font:600 13.5px inherit;min-width:190px}
+  .themeshelf{display:flex;gap:14px;overflow-x:auto;padding:12px 26px 18px;scrollbar-width:thin;flex:1;align-content:flex-start}
+  .themecard{flex:0 0 224px;height:196px;border-radius:22px;border:2px solid rgba(255,255,255,.22);background:linear-gradient(180deg,rgba(22,29,52,.92),rgba(10,14,28,.96));color:#fff;text-align:left;font-family:inherit;cursor:pointer;padding:0;overflow:hidden;position:relative;display:flex;flex-direction:column;box-shadow:0 14px 34px rgba(0,0,0,.4)}
+  .themecard .band{height:44px;flex:none}
+  .themecard .body{padding:11px 15px;display:flex;flex-direction:column;gap:3px;flex:1}
+  .themecard .nm{font-size:16.5px;font-weight:750;letter-spacing:-.01em}
+  .themecard .au{font-size:11.5px;color:var(--sub)}
+  .themecard .minis{display:flex;gap:7px;margin-top:auto}
+  .themecard .minis i{width:30px;height:30px;display:grid;place-items:center;font-style:normal;font-size:12px;font-weight:800;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+  .themecard.sel{border-color:#fff;box-shadow:0 0 0 2px var(--accent),0 18px 40px rgba(0,0,0,.5)}
+  .themecard .badge{position:absolute;top:9px;right:9px;border-radius:11px;padding:3px 10px;font-size:10.5px;font-weight:800;background:var(--accent);color:#fff}
+  .themecard .badge.prev{background:rgba(10,14,28,.78);border:1px solid rgba(255,255,255,.4)}
+  .themecard:active{transform:scale(.985)}
+  .themecard:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+  .createcard{flex:0 0 224px;height:196px;border-radius:22px;border:2px dashed rgba(255,255,255,.45);background:rgba(16,22,42,.5);color:#fff;font-family:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;padding:16px;text-align:center}
+  .createcard b{font-size:16px}
+  .createcard span{font-size:12.5px;color:var(--sub);line-height:1.45}
+  .createcard:active{transform:scale(.985)}
+  .createcard:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+
+  /* ── Bienvenida: decisión al ingresar (paso 1 modo · paso 2 tema) ── */
+  .welcome{position:absolute;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:34px 40px;text-align:center;
+    background:linear-gradient(180deg,rgba(8,12,28,.62),rgba(8,12,28,.78));
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+  .welcome[hidden]{display:none}
+  .welcome .tileS{width:58px;height:58px;border-radius:19px;background:#fff;border:2px solid rgba(255,255,255,.4);display:grid;place-items:center;color:var(--accent2);font-size:32px;font-weight:800}
+  .welcome h1{margin:0;font-size:34px;letter-spacing:-.02em;text-shadow:0 2px 18px rgba(0,0,0,.5)}
+  .welcome .sub{margin:-8px 0 0;font-size:15px;color:var(--sub);max-width:560px;line-height:1.5;text-shadow:0 1px 10px rgba(0,0,0,.5)}
+  .welcome .step{display:none;flex-direction:column;align-items:center;gap:20px;width:100%}
+  .welcome .step.on{display:flex}
+  .modecards{display:flex;gap:18px;flex-wrap:wrap;justify-content:center}
+  .wcard{width:262px;border-radius:24px;border:2px solid rgba(255,255,255,.25);background:rgba(16,22,42,.78);color:#fff;font-family:inherit;cursor:pointer;padding:16px;text-align:left;display:flex;flex-direction:column;gap:10px;transition:transform .18s var(--ease-out),border-color .18s,box-shadow .18s}
+  .wcard .nm{font-size:19px;font-weight:800;letter-spacing:-.01em}
+  .wcard .ds{font-size:13px;color:var(--sub);line-height:1.5}
+  .wcard .tag{align-self:flex-start;border-radius:10px;padding:3px 10px;font-size:10.5px;font-weight:800;background:var(--accent);color:#fff}
+  .wcard.sel{border-color:#fff;transform:scale(1.035);box-shadow:0 0 0 2px var(--accent),0 22px 50px rgba(0,0,0,.55)}
+  .wcard:active{transform:scale(.99)}
+  .wcard:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+  .miniprev{height:96px;border-radius:16px;border:1px solid rgba(255,255,255,.25);position:relative;overflow:hidden;background:linear-gradient(160deg,#26366B,#17102E)}
+  .mini-tv .shelfmini{display:flex;gap:7px;padding:12px}
+  .mini-tv .shelfmini i{flex:1;height:34px;border-radius:9px;font-style:normal}
+  .mini-tv .dotsmini{position:absolute;left:14px;bottom:12px;display:flex;gap:6px}
+  .mini-tv .dotsmini i{width:22px;height:22px;border-radius:7px;background:#24365E;font-style:normal}
+  .mini-fusion .gridmini{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:12px 14px 0}
+  .mini-fusion .gridmini i{aspect-ratio:1;border-radius:27%;font-style:normal}
+  .mini-fusion .dockmini{position:absolute;left:50%;transform:translateX(-50%);bottom:9px;width:62%;height:17px;border-radius:9px;background:rgba(255,255,255,.35)}
+  .mini-classic{background:linear-gradient(160deg,#1B2A4A,#101830 60%,#1A1440)}
+  .mini-classic .deskicons{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;padding:13px 16px}
+  .mini-classic .deskicons i{display:flex;flex-direction:column;align-items:center;gap:4px;font-style:normal}
+  .mini-classic .deskicons i b{width:24px;height:24px;border-radius:7px;font-weight:400}
+  .mini-classic .deskicons i s{width:34px;height:5px;border-radius:3px;background:rgba(255,255,255,.8);text-decoration:none}
+  .mini-classic .taskbar{position:absolute;left:0;right:0;bottom:0;height:15px;background:rgba(255,255,255,.28)}
+  .wthemes{display:flex;gap:13px;flex-wrap:wrap;justify-content:center;max-width:980px}
+  .wtheme{width:176px;border-radius:20px;border:2px solid rgba(255,255,255,.25);background:rgba(16,22,42,.82);color:#fff;font-family:inherit;cursor:pointer;padding:0;overflow:hidden;text-align:left;display:flex;flex-direction:column}
+  .wtheme .band{height:34px}
+  .wtheme .bd{padding:10px 13px;display:flex;flex-direction:column;gap:2px}
+  .wtheme .nm{font-size:15px;font-weight:750}
+  .wtheme .au{font-size:11.5px;color:var(--sub)}
+  .wtheme .minis{display:flex;gap:6px;margin-top:7px}
+  .wtheme .minis i{width:24px;height:24px;font-style:normal}
+  .wtheme.sel{border-color:#fff;box-shadow:0 0 0 2px var(--accent),0 16px 38px rgba(0,0,0,.5);transform:scale(1.03)}
+  .wtheme:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+  .wactions{display:flex;gap:12px;align-items:center}
+  .wbtn{border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;border-radius:20px;padding:12px 24px;font:700 15px inherit;cursor:pointer}
+  .wbtn.primary{background:var(--accent);border-color:transparent;font-size:16px;padding:13px 32px}
+  .wbtn:active{transform:scale(.96)}
+  .wbtn:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+  .wbtn.sel{outline:2px solid #fff;outline-offset:2px}
+  .modechip{border-radius:14px;border:1px solid rgba(255,255,255,.35);background:rgba(10,14,28,.7);padding:7px 15px;font-size:13px;font-weight:700}
+  .welcome .foot{font-size:12px;color:var(--faint)}
+  .cc .reopen{margin-top:12px;width:100%;min-height:56px;border-radius:18px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;display:flex;align-items:center;gap:11px;padding:10px 14px;font-family:inherit;text-align:left;cursor:pointer}
+  .cc .reopen b{display:block;font-size:14px}
+  .cc .reopen span{display:block;font-size:12px;color:var(--sub)}
+  .cc .reopen:active{transform:scale(.98)}
+  .cc .reopen:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+  /* ── Niveles §2.1 ── */
+  body.tier-basic .wall{background:linear-gradient(165deg,color-mix(in srgb,var(--accent) 38%,#27356B) 0%,#1B2447 55%,#241B45 100%)}
+  body.tier-basic .widget,body.tier-basic .cluster,body.tier-basic .dock,body.tier-basic .cc,body.tier-basic .bub,body.tier-basic .livepill{
+    background:#1F2739!important;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none!important}
+  body.tier-basic .searchpill{background:#fff;box-shadow:none}
+  body.tier-basic .app .sq,body.tier-basic .dapp{box-shadow:none}
+  body.tier-basic *{transition:none!important;animation:none!important}
+  body.tier-balanced .cc,body.tier-balanced .dock{backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+  @media (prefers-reduced-motion: reduce){
+    .page,.cc,.app .sq,.dapp,.toast,.shell{transition:opacity .15s!important;transform:none!important}
+    .livepill.playing .bars i{animation:none}
+  }
+  @media (prefers-reduced-transparency: reduce){
+    .widget,.dock,.cc,.cluster,.bub,.livepill{background:#1F2739!important;backdrop-filter:none;-webkit-backdrop-filter:none}
+  }
+</style>
+</head>
+<body class="tier-high shape-squircle dock-glass">
+<div class="shell" id="shell">
+  <div class="wall" aria-hidden="true"></div><div class="scrim" aria-hidden="true"></div>
+
+  <header>
+    <div class="glance">
+      <div class="date" id="glanceDate">Cargando fecha…</div>
+      <div class="clockline" id="glanceClock">--:--</div>
+      <div class="wx">Clima: <span id="wx">sin datos (sin conexión en este equipo)</span></div>
+    </div>
+    <button class="livepill" id="livePill" aria-label="Actividad en vivo">
+      <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span id="liveText">Sin reproducción</span><span class="st" id="liveSub">abrí Música</span>
+    </button>
+    <div class="bubbles">
+      <button class="bub on" id="bubWifi" aria-pressed="true" aria-label="WiFi, activada (demo)" title="WiFi (demo)"></button>
+      <button class="bub on" id="bubSound" aria-pressed="true" aria-label="Sonido, activado (demo)" title="Sonido (demo)"></button>
+      <button class="bub" id="bubCC" aria-label="Abrir panel de control" aria-expanded="false" title="Panel de control (C)"></button>
+      <div class="avatar" aria-label="Usuario">U</div>
+      <button class="close" id="closeBtn" aria-label="Cerrar Inicio">×</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="widgets" id="widgets" aria-label="Widgets">
+      <button class="widget" id="wMedia">
+        <span class="k">Música</span><span class="t" id="wMediaT">Sin reproducción</span>
+        <span class="s" id="wMediaS">Abrí Música para empezar. Nada suena ahora.</span>
+        <span class="row"><span class="playbtn" id="playBtn" role="button" aria-label="Reproducir demo"></span><span class="s" id="wMediaHint">demo: reproduce un tema de ejemplo</span></span>
+      </button>
+      <button class="widget" id="wStorage">
+        <span class="k">Almacenamiento</span><span class="t">Disco /home</span>
+        <span class="s" id="storageText">24,0 GB usados de 40,0 GB · 16,0 GB libres (demo)</span>
+        <span class="storagebar"><i style="width:60%"></i></span>
+      </button>
+      <button class="widget" id="wRun">
+        <span class="k">En ejecución</span><span class="big" id="runCount">3</span>
+        <span class="s">programas abiertos (demo) · ver en Ejecución</span>
+      </button>
+    </section>
+
+    <div class="vrow">
+      <h2 id="viewTitle">Inicio</h2>
+      <div class="segmini" role="tablist" aria-label="Vista">
+        <button role="tab" aria-selected="true" id="tabHome">Inicio</button>
+        <button role="tab" aria-selected="false" id="tabLib">Biblioteca</button>
+        <button role="tab" aria-selected="false" id="tabThemes">Temas</button>
+      </div>
+    </div>
+
+    <section class="pages" id="pagesView">
+      <div class="track" id="track">
+        <div class="page" id="page0" aria-label="Página 1 de aplicaciones"></div>
+        <div class="page off-r" id="page1" aria-label="Página 2 de aplicaciones"></div>
+        <button class="navbtn prev" id="prevBtn" aria-label="Página anterior">‹</button>
+        <button class="navbtn next" id="nextBtn" aria-label="Página siguiente">›</button>
+        <div class="empty" id="empty">Sin resultados. Probá con «notas» o «archivos».</div>
+      </div>
+      <div class="dots" role="tablist" aria-label="Páginas de aplicaciones">
+        <button class="dotb" data-p="0" aria-current="true" aria-label="Página 1"></button>
+        <button class="dotb" data-p="1" aria-current="false" aria-label="Página 2"></button>
+      </div>
+    </section>
+
+    <section class="lib" id="libView" aria-label="Biblioteca de aplicaciones"></section>
+
+    <section class="themesview" id="themesView" aria-label="Galería de temas">
+      <div class="themectl">
+        <span class="tnote" id="themeNote">Tocá una tarjeta para verla al instante. Aplicar guarda el tema (demo, sin tocar disco) y deja Deshacer. El mismo tema tiñe la estantería del Modo TV.</span>
+        <input type="text" id="customThemeName" value="Océano oscuro" aria-label="Nombre del tema personalizado (demo)" maxlength="34">
+        <button class="tbtn" id="createThemeBtn">Crear tema con SofIA (demo)</button>
+        <button class="tbtn" id="undoThemeBtn" disabled>Deshacer</button>
+        <button class="tbtn primary" id="applyThemeBtn" disabled>Aplicar tema</button>
+      </div>
+      <div class="themeshelf" id="themeShelf" role="listbox" aria-label="Temas disponibles"></div>
+    </section>
+  </main>
+
+  <label class="searchpill">
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#5A6B96" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="search" type="text" placeholder="Buscar apps, archivos y ajustes…" aria-label="Buscar en Inicio">
+    <button class="sofiachip" id="sofiaChip" type="button" title="Abrir el panel SofIA (demo)">
+      <span style="width:22px;height:22px;border-radius:8px;background:linear-gradient(135deg,var(--blue),var(--violet));color:#fff;display:grid;place-items:center;font-weight:800;font-size:12px">S</span>
+      Preguntale a SofIA
+    </button>
+  </label>
+
+  <div class="dockwrap">
+    <nav class="dock" aria-label="Dock">
+      <span id="dockApps" style="display:flex;gap:14px;align-items:center"></span>
+      <span class="dsep" aria-hidden="true"></span>
+      <button class="dctrl" id="dockCC" aria-expanded="false"><span id="dockCCIc"></span>Panel</button>
+      <button class="dctrl" id="dockTV" aria-pressed="false"><span id="dockTVIc"></span>Modo TV</button>
+      <button class="dctrl" id="dockFs" aria-pressed="false"><span id="dockFsIc"></span>Grande</button>
+    </nav>
+    <div class="dockcap">Dock fijo · el punto bajo el icono indica que el programa sigue abierto (en Ejecución)</div>
+  </div>
+
+  <!-- Barra inferior persistente (solo modos fullscreen; mock de estado) -->
+  <div class="bottombar" role="region" aria-label="Barra inferior persistente (mock)">
+    <button class="bbbtn" type="button">⌂ Inicio</button>
+    <button class="bbbtn" type="button">Cambiar vista</button>
+    <button class="bbbtn" type="button">Modo TV</button>
+    <button class="bbbtn" type="button">Pantalla completa</button>
+    <span class="bbchip"><span class="sq">N</span>Notas<span class="x" aria-hidden="true">×</span></span>
+    <span class="bbchip min"><span class="sq">C</span>Calculadora<span class="minb">min</span><span class="x" aria-hidden="true">×</span></span>
+    <span class="bbclock">08:29</span>
+  </div>
+  <div class="bbcap">Barra inferior en pantalla completa: Inicio vuelve al home; cada chip aloja una app abierta (minimizada = atenuada, sigue viva; × la cierra) · Ctrl+Alt+V cambia de pantalla (Pantalla TV → Pantalla Hogar → Escritorio clásico) desde cualquier pantalla, clásico incluido</div>
+
+  <!-- App dentro de la capa (mock de estado): sin decoraciones de ventana,
+       entre chrome superior e inferior; Pantalla completa la expande -->
+  <div class="layerapp" role="region" aria-label="App dentro de la capa (mock)">
+    <div class="latop">S SofIA <span class="lt">Buscar…</span><span style="margin-left:auto" class="lt">Cambiar vista · 08:29</span></div>
+    <div class="labody">
+      <div class="calc">
+        <div class="cdisp">0</div>
+        <div class="ckeys">
+          <span class="ckey">C</span><span class="ckey">⌫</span><span class="ckey op">÷</span><span class="ckey op">×</span>
+          <span class="ckey">7</span><span class="ckey">8</span><span class="ckey">9</span><span class="ckey op">−</span>
+          <span class="ckey">4</span><span class="ckey">5</span><span class="ckey">6</span><span class="ckey op">+</span>
+          <span class="ckey">1</span><span class="ckey">2</span><span class="ckey">3</span><span class="ckey op">=</span>
+        </div>
+      </div>
+    </div>
+    <div class="labot">
+      <button class="bbbtn" type="button">⌂ Inicio</button>
+      <button class="bbbtn" type="button">Pantalla completa</button>
+      <span class="bbchip"><span class="sq">C</span>Calculadora<span class="x" aria-hidden="true">×</span></span>
+      <span class="bbclock">08:29</span>
+    </div>
+  </div>
+  <div class="bbcap">App dentro de la capa: vive entre el chrome superior y la barra inferior, sin bordes de ventana clásica; ⌂ Inicio la aloja (chip) y vuelve al frente de la capa</div>
+
+  <!-- Personalizar (mock de estado): secciones del tab nuevo -->
+  <div class="layerapp" role="region" aria-label="Personalizar (mock)">
+    <div class="latop">Personalizar <span class="lt">Alt+5 · la pantalla elegida es configuración, no una página</span></div>
+    <div style="padding:12px 16px;display:flex;flex-direction:column;gap:8px;color:#fff;font-size:13px">
+      <div><b>Pantalla principal:</b> Pantalla TV · Pantalla Hogar · Escritorio clásico</div>
+      <div><b>Tema:</b> galería · acento · forma (Squircle/Círculo/Cuadrado) · tamaño · dock (Cristal/Sólido/Transparente) · widgets</div>
+      <div><b>Fondo de pantalla:</b> galería → Aplicar (vista previa en vivo)</div>
+      <div><b>Importar tema:</b> archivo local validado — sin código, sin /usr ni /etc, sin descargas; tema inválido no toca el actual</div>
+    </div>
+  </div>
+
+  <section class="cc" id="cc" hidden aria-label="Panel de control" role="dialog" aria-modal="false">
+    <h3>Panel de control</h3>
+    <div class="csub">Ajustes rápidos · en el producto solo se muestran controles con señal real</div>
+    <div class="cctiles" id="ccTiles"></div>
+    <div class="sliderrow">
+      <div class="sld"><span style="width:62px">Brillo</span>
+        <span class="tr"><span class="fill" style="width:65%"></span><span class="knob" style="left:65%"></span>
+        <input type="range" min="0" max="100" value="65" aria-label="Brillo (demo, sin control real en este equipo)" id="sldBrillo"></span>
+        <span id="sldBrilloV" style="width:38px;text-align:right">65 %</span></div>
+      <div class="sld"><span style="width:62px">Volumen</span>
+        <span class="tr"><span class="fill" style="width:70%"></span><span class="knob" style="left:70%"></span>
+        <input type="range" min="0" max="100" value="70" aria-label="Volumen (demo)" id="sldVol"></span>
+        <span id="sldVolV" style="width:38px;text-align:right">70 %</span></div>
+    </div>
+    <div class="foot">Demo: WiFi y Sonido tienen toggle real en el producto (nmcli · pactl). Bluetooth, No molestar y Brillo aparecen atenuados hasta tener señal real en el equipo.</div>
+    <button class="reopen" id="reopenWelcome"><span>◧</span><span><b>Pantalla principal y tema</b><span>Elegir de nuevo · la decisión al ingresar, cuando quieras</span></span></button>
+  </section>
+
+  <div class="hintbar">
+    <span><kbd>↑↓←→</kbd> moverse</span><span><kbd>Enter</kbd> abrir</span><span><kbd>/</kbd> buscar</span>
+    <span><kbd>C</kbd> panel</span><span><kbd>T</kbd> temas</span><span><kbd>Esc</kbd> cerrar</span>
+    <span id="focusName" aria-live="polite"></span>
+    <div class="proto">
+      <span class="swatches" role="group" aria-label="Fondo de ejemplo (demo)">
+        <span>Fondo:</span>
+        <button class="sw" data-wall="sofia" aria-pressed="true" aria-label="Fondo SofIA azul y violeta" style="background:linear-gradient(135deg,#388CF8,#7A3FF2)"></button>
+        <button class="sw" data-wall="amanecer" aria-pressed="false" aria-label="Fondo amanecer" style="background:linear-gradient(135deg,#FF5F9E,#FF8A3D)"></button>
+        <button class="sw" data-wall="bosque" aria-pressed="false" aria-label="Fondo bosque" style="background:linear-gradient(135deg,#1FA97A,#388CF8)"></button>
+      </span>
+      <button class="fsbtn" id="fsBtn" aria-pressed="false">Pantalla completa</button>
+      <div class="tierbtns" role="group" aria-label="Nivel gráfico (prototipo)">
+        <button data-tier="basic" aria-pressed="false">Básica</button>
+        <button data-tier="balanced" aria-pressed="false">Equilibrada</button>
+        <button data-tier="high" aria-pressed="true">Alta</button>
+      </div>
+    </div>
+  </div>
+  <section class="welcome" id="welcome" hidden aria-label="Bienvenida: elegir pantalla principal y tema">
+    <div class="tileS" aria-hidden="true">S</div>
+
+    <div class="step on" id="wStep1">
+      <h1>¿Cómo quieres tu pantalla principal?</h1>
+      <p class="sub">La elegís una sola vez, al ingresar. Podés cambiarla cuando quieras desde el Panel rápido («Pantalla principal y tema»).</p>
+      <div class="modecards" role="listbox" aria-label="Modo de pantalla principal" id="modeCards"></div>
+      <p class="foot"><kbd>←</kbd><kbd>→</kbd> moverse · <kbd>Enter</kbd> elegir y seguir</p>
+    </div>
+
+    <div class="step" id="wStep2">
+      <h1>Elige tu tema</h1>
+      <p class="sub">El mismo tema tiñe el Modo TV, el Inicio y el fondo. Tocá una tarjeta para verlo al instante.</p>
+      <span class="modechip" id="modeChip">Modo: —</span>
+      <div class="wthemes" role="listbox" aria-label="Tema" id="welcomeThemes"></div>
+      <div class="wactions">
+        <button class="wbtn" id="wBackBtn">‹ Atrás</button>
+        <button class="wbtn primary" id="wFinishBtn">Continuar</button>
+      </div>
+      <p class="foot"><kbd>←</kbd><kbd>→</kbd> previsualizar · <kbd>Enter</kbd> en Continuar para entrar</p>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<div class="sr" aria-live="polite" id="srLive"></div>
+
+<script>
+"use strict";
+/* Glifos propios (mismo trazo que prototype-shell.html) + burbujas del panel */
+const S=(p,w)=>`<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="${w||1.8}" aria-hidden="true">${p}</svg>`;
+const G={
+  calc:S('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/>'),
+  note:S('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/>'),
+  clock:S('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>'),
+  folder:S('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+  gear:S('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/>'),
+  photo:S('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3 3 4-4 4 4"/>'),
+  globe:S('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.9 5.7 3.9 9S14.5 18.4 12 21c-2.5-2.6-3.9-5.7-3.9-9S9.5 5.6 12 3z"/>'),
+  term:S('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12.5 15.5H17"/>'),
+  store:S('<path d="M4 9l1.5-4h13L20 9M4 9h16M4 9v10a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9M9.5 20v-6h5v6"/>'),
+  help:S('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.3A2.6 2.6 0 1 1 12 12.6V14M12 17.2h.01"/>'),
+  cal:S('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
+  music:S('<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>'),
+  video:S('<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10.5 5-3v9l-5-3"/>'),
+  map:S('<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/>'),
+  doc:S('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>'),
+  eye:S('<path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7z"/><circle cx="12" cy="12" r="3"/>'),
+  a11y:S('<circle cx="12" cy="5" r="2"/><path d="M4 9.5c2.7.7 5.3 1 8 1s5.3-.3 8-1M12 10.5V15l-3 6M12 15l3 6"/>'),
+  pen:S('<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1z"/>'),
+  cam:S('<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8.5 7 10 4h4l1.5 3"/><circle cx="12" cy="13.5" r="3.5"/>'),
+  wifi:S('<path d="M2.5 9.5a15 15 0 0 1 19 0M5.5 13a10.5 10.5 0 0 1 13 0M8.6 16.4a6 6 0 0 1 6.8 0"/><circle cx="12" cy="19.4" r="1.1" fill="#fff"/>',2),
+  sound:S('<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9a4.5 4.5 0 0 1 0 6"/>',2),
+  moon:S('<path d="M20 13.5A8.5 8.5 0 0 1 10.5 4a8.8 8.8 0 1 0 9.5 9.5z"/>',2),
+  bt:S('<path d="m7 7 10 10-5 4V3l5 4L7 17"/>',2),
+  tv:S('<rect x="3" y="6" width="18" height="13" rx="2"/><path d="m8.5 3.5 3.5 2.5 3.5-2.5"/>',2),
+  sun:S('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5 5l1.8 1.8M17.2 17.2 19 19M19 5l-1.8 1.8M6.8 17.2 5 19"/>',2),
+  grid:S('<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>',2),
+  sliders:S('<path d="M5 7h9M18 7h2M5 12h3M12 12h8M5 17h11M20 17h0"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="17" r="2"/>',2),
+  fs:S('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',2),
+  play:'<svg width="17" height="17" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>',
+  pause:'<svg width="16" height="16" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><rect x="6" y="4" width="4.5" height="16" rx="1.5"/><rect x="13.5" y="4" width="4.5" height="16" rx="1.5"/></svg>'
+};
+/* page1 / page2: nombre, glifo, color squircle */
+const PAGES=[
+ [["Archivos","folder","#388CF8"],["Firefox","globe","#F0762E"],["Notas","note","#FFC53D"],["Calculadora","calc","#3E7CB1"],
+  ["Fotos","photo","#FF5F9E"],["Música","music","#FA4455"],["Videos","video","#7A3FF2"],["Ajustes","gear","#8E9AAF"],
+  ["Terminal","term","#232A3A"],["Descubrir","store","#2DBE8A"],["Calendario","cal","#FF5F9E"],["Reloj","clock","#1F2739"]],
+ [["Editor de texto","pen","#388CF8"],["Visor de documentos","eye","#7A3FF2"],["Cámara","cam","#5A6B96"],["Mapas","map","#2DBE8A"],
+  ["Ayuda","help","#388CF8"],["Accesibilidad","a11y","#7A3FF2"],["Oficina","folder","#F0762E"],["Sistema","gear","#8E9AAF"],
+  ["Escritorio","folder","#388CF8"],["Ejecución","term","#7A3FF2"],["Panel rápido","sliders","#FF5F9E"],["Crear con SofIA","note","#7A3FF2"]]
+];
+const RUNNING={"Archivos":1,"Notas":1,"Terminal":1};
+const BADGES={"Ajustes":1};
+const DOCK=[["Archivos","folder","#388CF8"],["Firefox","globe","#F0762E"],["Notas","note","#FFC53D"],["Música","music","#FA4455"],["Fotos","photo","#FF5F9E"]];
+
+const $=id=>document.getElementById(id);
+const toast=$("toast");
+function showToast(m){toast.textContent=m;toast.classList.add("show");$("srLive").textContent=m;clearTimeout(toast._t);toast._t=setTimeout(()=>toast.classList.remove("show"),2100);}
+
+function tile(app,idx,onPage){
+  const b=document.createElement("button");b.className="app";b.dataset.name=app[0];b.dataset.page=onPage;b.dataset.idx=idx;
+  b.setAttribute("aria-label",app[0]+(RUNNING[app[0]]?", en ejecución":""));
+  b.innerHTML=`<span class="sq" style="background:linear-gradient(150deg, ${app[2]}, ${app[2]}CC 130%)">${G[app[1]]}
+    ${BADGES[app[0]]?`<span class="bdg" title="Demo">${BADGES[app[0]]}</span>`:""}
+    ${RUNNING[app[0]]?'<span class="run"></span>':""}</span><span class="lb">${app[0]}</span>`;
+  b.addEventListener("mouseenter",()=>setFocus(onPage,idx));
+  b.addEventListener("click",()=>{setFocus(onPage,idx);openApp(app[0]);});
+  return b;
+}
+PAGES.forEach((pg,p)=>{const el=$("page"+p);pg.forEach((a,i)=>el.appendChild(tile(a,i,p)));});
+
+/* Biblioteca */
+const CLUSTERS=[
+ ["Oficina",[["Editor de texto","pen","#388CF8"],["Visor","doc","#7A3FF2"],["Calculadora","calc","#3E7CB1"],["Notas","note","#FFC53D"]]],
+ ["Multimedia",[["Fotos","photo","#FF5F9E"],["Música","music","#FA4455"],["Videos","video","#7A3FF2"],["Cámara","cam","#5A6B96"]]],
+ ["Sistema",[["Ajustes","gear","#8E9AAF"],["Terminal","term","#232A3A"],["Ayuda","help","#388CF8"],["Accesibilidad","a11y","#7A3FF2"]]],
+ ["Web y lugares",[["Firefox","globe","#F0762E"],["Mapas","map","#2DBE8A"],["Descubrir","store","#2DBE8A"],["Archivos","folder","#388CF8"]]]
+];
+$("libView").innerHTML=CLUSTERS.map(([t,apps])=>`<button class="cluster" data-cl="${t}"><span class="ct">${t}</span>
+  <span class="minis">${apps.map(a=>`<span class="mini"><span class="msq" style="background:${a[2]}">${G[a[1]].replace('width="30" height="30"','width="22" height="22"')}</span>${a[0]}</span>`).join("")}</span></button>`).join("");
+document.querySelectorAll(".cluster").forEach(c=>c.addEventListener("click",()=>showToast(`Demo: carpeta «${c.dataset.cl}» · en el producto se abre agrupada`)));
+
+/* Dock */
+$("dockApps").innerHTML=DOCK.map(a=>`<button class="dapp" style="background:linear-gradient(150deg,${a[2]},${a[2]}CC 130%)" data-app="${a[0]}" aria-label="${a[0]}">${G[a[1]].replace('width="30" height="30"','width="27" height="27"')}${BADGES[a[0]]?`<span class="bdg">${BADGES[a[0]]}</span>`:""}${RUNNING[a[0]]?'<span class="run"></span>':""}</button>`).join("");
+document.querySelectorAll(".dapp").forEach(d=>d.addEventListener("click",()=>openApp(d.dataset.app)));
+$("dockCCIc").innerHTML=G.sliders.replace('width="30" height="30"','width="24" height="24"');
+$("dockTVIc").innerHTML=G.tv.replace('width="30" height="30"','width="24" height="24"');
+$("dockFsIc").innerHTML=G.fs.replace('width="30" height="30"','width="24" height="24"');
+
+/* Burbujas superiores */
+$("bubWifi").innerHTML=G.wifi.replace('width="30" height="30"','width="21" height="21"');
+$("bubSound").innerHTML=G.sound.replace('width="30" height="30"','width="21" height="21"');
+$("bubCC").innerHTML=G.sliders.replace('width="30" height="30"','width="21" height="21"');
+
+/* Estado demo compartido (píldora viva, widget, burbujas, panel) */
+let playing=false, wifiOn=true, soundOn=true, tvOn=false;
+const playBtn=$("playBtn"); playBtn.innerHTML=G.play;
+function setPlaying(v){
+  playing=v;
+  $("livePill").classList.toggle("playing",v);
+  $("liveText").textContent=v?"Sonando: tema demo":"Sin reproducción";
+  $("liveSub").textContent=v?"tocar para pausar":"abrí Música";
+  $("wMediaT").textContent=v?"Tema demo · Música":"Sin reproducción";
+  $("wMediaS").textContent=v?"Reproduciendo (demo, sin audio real).":"Abrí Música para empezar. Nada suena ahora.";
+  $("wMediaHint").textContent=v?"demo: tocá para pausar":"demo: reproduce un tema de ejemplo";
+  playBtn.innerHTML=v?G.pause:G.play;
+  playBtn.setAttribute("aria-label",v?"Pausar demo":"Reproducir demo");
+}
+playBtn.addEventListener("click",e=>{e.stopPropagation();setPlaying(!playing);showToast(playing?"Demo: suena el tema de ejemplo (sin audio)":"Demo: pausa (sin audio)");});
+$("livePill").addEventListener("click",()=>{ if(playing){setPlaying(false);showToast("Demo: reproducción pausada");} else showToast("Sin reproducción ahora. Abrí Música (demo)."); });
+$("wMedia").addEventListener("click",()=>openApp("Música"));
+$("wStorage").addEventListener("click",()=>showToast("Demo: Almacenamiento · en el producto sale de bridge.homeStorage()"));
+$("wRun").addEventListener("click",()=>showToast("Demo: 3 programas en ejecución (mock) · en el producto, página Ejecución"));
+
+function openApp(name){
+  if(name==="Música"&&!playing){setPlaying(true);showToast("Demo: Música abierta · la píldora viva muestra el tema (mock)");return;}
+  if(name==="Panel rápido"){toggleCC(true);return;}
+  if(name==="Modo TV"){setTV(!tvOn);return;}
+  if(name==="Crear con SofIA"){showToast("Demo: abre el panel SofIA con el pedido listo");return;}
+  showToast(`Demo (mock): abrir «${name}» · en el producto lanza la app real`);
+  $("srLive").textContent="Abriendo "+name+" (demo)";
+}
+
+/* Foco + paginación */
+let curPage=0, F={page:0,idx:2};
+function applyFocus(){
+  document.querySelectorAll(".app.focused").forEach(e=>e.classList.remove("focused"));
+  const el=document.querySelector(`.app[data-page="${F.page}"][data-idx="${F.idx}"]`);
+  if(!el)return;
+  el.classList.add("focused");
+  $("focusName").textContent="Foco: "+el.dataset.name;
+}
+function setFocus(p,i){F={page:p,idx:i};if(p!==curPage)setPage(p,true);applyFocus();}
+function setPage(p,keepFocus){
+  curPage=Math.max(0,Math.min(1,p));
+  [0,1].forEach(n=>{const el=$("page"+n);el.classList.remove("off-r","off-l");if(n!==curPage)el.classList.add(n<curPage?"off-l":"off-r");});
+  document.querySelectorAll(".dotb").forEach(d=>d.setAttribute("aria-current",String(+d.dataset.p===curPage)));
+  $("prevBtn").style.visibility=curPage===0?"hidden":"";
+  $("nextBtn").style.visibility=curPage===1?"hidden":"";
+  if(!keepFocus){F={page:curPage,idx:Math.min(F.idx,11)};applyFocus();}
+}
+$("prevBtn").addEventListener("click",()=>setPage(curPage-1));
+$("nextBtn").addEventListener("click",()=>setPage(curPage+1));
+document.querySelectorAll(".dotb").forEach(d=>d.addEventListener("click",()=>setPage(+d.dataset.p)));
+function moveFocus(dx,dy){
+  const cols=6;let {page,idx}=F;
+  if(dy>0)idx+=cols; else if(dy<0)idx-=cols;
+  else if(dx>0){ if(idx%cols===cols-1){ if(page<1){page++;idx-=cols;} else return; } else idx++; }
+  else if(dx<0){ if(idx%cols===0){ if(page>0){page--;idx+=cols;} else return; } else idx--; }
+  if(idx<0)idx+=cols; if(idx>11)idx-=cols;
+  idx=Math.max(0,Math.min(11,idx));
+  setFocus(page,idx);
+}
+
+/* Búsqueda: filtra (en producto: apps + archivos locales, como hoy) */
+const search=$("search");
+search.addEventListener("input",()=>{
+  const q=search.value.trim().toLowerCase();let shown=0,first=null;
+  document.querySelectorAll(".app").forEach(el=>{
+    const hit=!q||el.dataset.name.toLowerCase().includes(q);
+    el.style.visibility=hit?"":"hidden"; if(hit){shown++;if(!first)first=el;}
+  });
+  $("empty").classList.toggle("show",shown===0);
+  $("widgets").style.display=q?"none":"";
+  document.querySelectorAll(".dotb").forEach(d=>d.style.opacity=q?"0":"");
+  if(first)setFocus(+first.dataset.page,+first.dataset.idx);
+});
+$("sofiaChip").addEventListener("click",()=>showToast("Demo: abre el panel SofIA (página SofIA del producto)"));
+
+/* Panel de control */
+const CC=[
+ ["WiFi","wifi","Activada · demo","on",true,"wifi"],
+ ["Sonido","sound","Activado · demo","on",true,"sound"],
+ ["Bluetooth","bt","Sin señal","",false,null],
+ ["No molestar","moon","Sin activar · demo","","off",null],
+ ["Modo TV","tv","Salir a la ventana al tocar","","off","tv"],
+ ["SofIA","note","Abrir el panel","","off","ia"]
+];
+function renderCC(){
+  $("ccTiles").innerHTML=CC.map((t,i)=>`<button class="tile ${t[3]}" data-i="${i}" ${t[4]?"":"disabled"} aria-pressed="${t[3]==='on'}">
+    <span class="ic">${G[t[1]].replace('width="30" height="30"','width="22" height="22"')}</span>
+    <span><b>${t[0]}</b><span>${t[2]}</span></span></button>`).join("");
+  document.querySelectorAll(".tile").forEach(t=>t.addEventListener("click",()=>{
+    const c=CC[+t.dataset.i];
+    if(c[5]==="wifi"){wifiOn=!wifiOn;c[3]=wifiOn?"on":"";c[2]=wifiOn?"Activada · demo":"Desactivada · demo";syncBubbles();}
+    else if(c[5]==="sound"){soundOn=!soundOn;c[3]=soundOn?"on":"";c[2]=soundOn?"Activado · demo":"Silenciado · demo";syncBubbles();}
+    else if(c[5]==="tv"){setTV(!tvOn);c[3]=tvOn?"on":"";c[2]=tvOn?"Activo: pantalla completa":"Salir a la ventana al tocar";}
+    else if(c[5]==="ia"){showToast("Demo: abre el panel SofIA");return;}
+    else{c[3]=c[3]==="on"?"":"on";}
+    renderCC();showToast(`Demo (mock): ${c[0]} · ${c[2]}`);
+  }));
+}
+function syncBubbles(){
+  const w=$("bubWifi");w.classList.toggle("on",wifiOn);w.setAttribute("aria-pressed",String(wifiOn));w.setAttribute("aria-label",wifiOn?"WiFi, activada (demo)":"WiFi, desactivada (demo)");
+  const s=$("bubSound");s.classList.toggle("on",soundOn);s.setAttribute("aria-pressed",String(soundOn));s.setAttribute("aria-label",soundOn?"Sonido, activado (demo)":"Sonido, silenciado (demo)");
+}
+$("bubWifi").addEventListener("click",()=>{wifiOn=!wifiOn;CC[0][3]=wifiOn?"on":"";CC[0][2]=wifiOn?"Activada · demo":"Desactivada · demo";syncBubbles();renderCC();showToast("Demo (mock): WiFi "+(wifiOn?"activada":"desactivada"));});
+$("bubSound").addEventListener("click",()=>{soundOn=!soundOn;CC[1][3]=soundOn?"on":"";CC[1][2]=soundOn?"Activado · demo":"Silenciado · demo";syncBubbles();renderCC();showToast("Demo (mock): Sonido "+(soundOn?"activado":"silenciado"));});
+let ccOpen=false;
+function toggleCC(force){
+  ccOpen=typeof force==="boolean"?force:!ccOpen;
+  const cc=$("cc");
+  if(ccOpen){cc.hidden=false;requestAnimationFrame(()=>cc.classList.remove("closing"));}
+  else{cc.classList.add("closing");setTimeout(()=>{cc.hidden=true;},document.body.classList.contains("tier-basic")?0:180);}
+  $("bubCC").setAttribute("aria-expanded",String(ccOpen));
+  $("dockCC").setAttribute("aria-expanded",String(ccOpen));
+}
+$("bubCC").addEventListener("click",()=>toggleCC());
+$("dockCC").addEventListener("click",()=>toggleCC());
+function bindSlider(id,vid){
+  const el=$(id),v=$(vid);
+  el.addEventListener("input",()=>{v.textContent=el.value+" %";const tr=el.closest(".tr");tr.querySelector(".fill").style.width=el.value+"%";tr.querySelector(".knob").style.left=el.value+"%";});
+}
+bindSlider("sldBrillo","sldBrilloV");bindSlider("sldVol","sldVolV");
+
+/* Modo TV (demo de salida a la otra superficie) + pantalla completa de Inicio */
+function setTV(v){
+  tvOn=v;
+  $("dockTV").classList.toggle("on",v);$("dockTV").setAttribute("aria-pressed",String(v));
+  const c=CC[4];c[3]=v?"on":"";c[2]=v?"Activo: pantalla completa":"Salir a la ventana al tocar";renderCC();
+  showToast(v?"Demo: Modo TV activo (mock) · en el producto abre la Shell TV a pantalla completa":"Demo: volvés a la ventana de Inicio");
+}
+$("dockTV").addEventListener("click",()=>setTV(!tvOn));
+function setFS(v){
+  document.body.classList.toggle("fs",v);
+  $("fsBtn").setAttribute("aria-pressed",String(v));$("dockFs").setAttribute("aria-pressed",String(v));
+  $("dockFs").classList.toggle("on",v);
+}
+$("fsBtn").addEventListener("click",()=>setFS(!document.body.classList.contains("fs")));
+$("dockFs").addEventListener("click",()=>setFS(!document.body.classList.contains("fs")));
+$("closeBtn").addEventListener("click",()=>showToast("Demo (mock): cerrar la ventana vuelve al escritorio clásico"));
+
+/* Vistas Inicio / Biblioteca / Temas */
+function setView(which){
+  const lib=which==="lib"||which===true, th=which==="themes"||which==="th";
+  $("pagesView").style.display=(lib||th)?"none":"";
+  $("libView").classList.toggle("show",lib);
+  $("themesView").classList.toggle("show",th);
+  $("tabHome").setAttribute("aria-selected",String(!lib&&!th));
+  $("tabLib").setAttribute("aria-selected",String(lib));
+  $("tabThemes").setAttribute("aria-selected",String(th));
+  $("viewTitle").textContent=th?"Temas":(lib?"Biblioteca":"Inicio");
+  if(!lib&&!th)applyFocus();
+}
+$("tabHome").addEventListener("click",()=>setView("home"));
+$("tabLib").addEventListener("click",()=>setView("lib"));
+$("tabThemes").addEventListener("click",()=>setView("themes"));
+
+/* Teclado */
+document.addEventListener("keydown",e=>{
+  const k=e.key;
+  if(typeof welcomeOpen!=="undefined"&&welcomeOpen){
+    if(k==="Escape"){e.preventDefault();if(welcomeStep===2){welcomeStep=1;$("wStep2").classList.remove("on");$("wStep1").classList.add("on");renderWelcomeModes();}else{welcomeOpen=false;$("welcome").hidden=true;}return;}
+    if(k==="ArrowLeft"||k==="ArrowUp"){e.preventDefault();welcomeMove(-1);return;}
+    if(k==="ArrowRight"||k==="ArrowDown"){e.preventDefault();welcomeMove(1);return;}
+    if(k==="Enter"){e.preventDefault();welcomeActivate();return;}
+    return;
+  }
+  if(k==="Escape"){ if(ccOpen){toggleCC(false);return;} if(document.activeElement===search){search.value="";search.dispatchEvent(new Event("input"));search.blur();return;} return; }
+  if(k.toLowerCase()==="c"&&document.activeElement!==search&&document.activeElement.id!=="customThemeName"){toggleCC();return;}
+  if(k.toLowerCase()==="t"&&document.activeElement!==search&&document.activeElement.id!=="customThemeName"){
+    const th=$("themesView").classList.contains("show"); setView(th?"home":"themes"); return; }
+  if($("themesView").classList.contains("show")&&(k==="ArrowLeft"||k==="ArrowRight"||k==="Enter")&&document.activeElement!==search){
+    e.preventDefault();
+    if(k==="Enter"){applyTheme();return;}
+    const d=k==="ArrowRight"?1:-1;
+    const i=THEMES.findIndex(t=>t.id===previewId);
+    const n=THEMES[Math.max(0,Math.min(THEMES.length-1,i+d))];
+    if(n)previewTheme(n.id);
+    return;
+  }
+  if(k==="/"&&document.activeElement!==search){e.preventDefault();search.focus();search.select();return;}
+  if(document.activeElement===search&&k!=="ArrowDown"&&k!=="Enter")return;
+  const m={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[k];
+  if(m){e.preventDefault();if(document.activeElement===search)search.blur();if($("libView").classList.contains("show"))return;moveFocus(m[0],m[1]);}
+  if(k==="Enter"){e.preventDefault();if(document.activeElement===search)search.blur();const el=document.querySelector(`.app[data-page="${F.page}"][data-idx="${F.idx}"]`);if(el)openApp(el.dataset.name);}
+});
+
+/* Reloj + fecha (At-a-Glance) */
+function tick(){
+  const d=new Date(),p=n=>String(n).padStart(2,"0");
+  $("glanceClock").textContent=p(d.getHours())+":"+p(d.getMinutes());
+  const dias=["domingo","lunes","martes","miércoles","jueves","viernes","sábado"];
+  const meses=["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+  const dn=dias[d.getDay()];
+  $("glanceDate").textContent=dn.charAt(0).toUpperCase()+dn.slice(1)+" "+d.getDate()+" de "+meses[d.getMonth()];
+}
+tick();setInterval(tick,1000);
+
+/* ── Sistema de temas (multitemas): pack = manifiesto + fondo opcional.
+   En el producto: ~/.local/share/sofia/themes/<id>/manifest.json; acá, datos demo.
+   La franja superior de cada tarjeta son los shelfStops (la estantería del Modo TV). ── */
+const THEMES=[
+ {id:"amanecer-sofia",name:"Amanecer SofIA",author:"SofIA · integrado",desc:"Azul, violeta y rosa de la marca",accent:"#388CF8",accent2:"#7A3FF2",wall:["#31478F","#232F5C","#3A2566"],shape:"squircle",dock:"glass",wa:.62,shelf:["#388CF8","#7A3FF2","#FF5F9E"]},
+ {id:"oceano-profundo",name:"Océano Profundo",author:"SofIA · integrado",desc:"Azules fríos, iconos redondos",accent:"#1FB6D8",accent2:"#0B6FA4",wall:["#14607E","#0A3553","#07203A"],shape:"circle",dock:"solid",wa:.80,shelf:["#1FB6D8","#0B6FA4","#14457E"]},
+ {id:"bosque-sereno",name:"Bosque Sereno",author:"SofIA · integrado",desc:"Verdes tranquilos, dock flotante",accent:"#2DBE8A",accent2:"#1FA97A",wall:["#26506B","#173D33","#122E26"],shape:"squircle",dock:"floating",wa:.55,shelf:["#2DBE8A","#1FA97A","#388CF8"]},
+ {id:"noche-estrellada",name:"Noche Estrellada",author:"SofIA · integrado",desc:"Índigo profundo, iconos cuadrados",accent:"#9B7BFF",accent2:"#5A4BD1",wall:["#1B2452","#0C1026","#241547"],shape:"square",dock:"glass",wa:.70,shelf:["#9B7BFF","#5A4BD1","#FF8FB0"]},
+ {id:"caramelo",name:"Caramelo",author:"SofIA · integrado",desc:"Rosa suave, todo redondo y liviano",accent:"#FF7AA8",accent2:"#FF6B9D",wall:["#8A5172","#5C3554","#4A2A44"],shape:"circle",dock:"floating",wa:.48,shelf:["#FF8FB0","#FFB3C8","#FF8A3D"]},
+ {id:"minimal-grafito",name:"Minimal Grafito",author:"SofIA · integrado",desc:"Grises quietos, contraste sereno",accent:"#A8B3C7",accent2:"#6B7686",wall:["#2E3440","#1F2739","#11151D"],shape:"square",dock:"solid",wa:.85,shelf:["#A8B3C7","#6B7686","#3E4654"]}
+];
+let appliedId="amanecer-sofia", previewId="amanecer-sofia", beforeApplyId=null, pendingAccent=null;
+function themeById(id){return THEMES.find(t=>t.id===id);}
+function wallBg(accent,w){return `radial-gradient(760px 420px at 85% -10%, ${accent}66, transparent 62%), radial-gradient(680px 440px at -10% 105%, ${accent}55, transparent 60%), linear-gradient(165deg, ${w[0]} 0%, #141C38 48%, ${w[2]} 100%)`;}
+function shapeRadius(shape){return shape==="circle"?"50%":(shape==="square"?"14%":"27%");}
+function applyThemeVisual(t){
+  const r=document.documentElement.style;
+  r.setProperty("--accent",t.accent); r.setProperty("--accent2",t.accent2); r.setProperty("--widget-alpha",String(t.wa));
+  document.querySelector(".wall").style.background=wallBg(t.accent,t.wall);
+  document.body.classList.remove("shape-squircle","shape-circle","shape-square","dock-glass","dock-solid","dock-floating");
+  document.body.classList.add("shape-"+t.shape,"dock-"+t.dock);
+}
+function renderThemes(){
+  $("themeShelf").innerHTML=THEMES.map(t=>{
+    const mini=t.shelf.map(c=>`<i style="background:${c};border-radius:${shapeRadius(t.shape)}" aria-hidden="true"></i>`).join("");
+    const badge=t.id===appliedId?`<span class="badge">Aplicado</span>`:(t.id===previewId?`<span class="badge prev">Vista previa</span>`:"");
+    return `<button class="themecard${t.id===previewId?" sel":""}" role="option" aria-selected="${t.id===previewId}" data-theme="${t.id}" aria-label="Tema ${t.name}">
+      <span class="band" style="background:linear-gradient(90deg,${t.shelf[0]},${t.shelf[1]} 55%,${t.shelf[2]})"></span>${badge}
+      <span class="body"><span class="nm">${t.name}</span><span class="au">${t.author}</span><span class="au">${t.desc}</span>
+      <span class="minis">${mini}</span></span></button>`;
+  }).join("")+`<button class="createcard" id="createCardBtn"><b>+ Crear tema con SofIA</b><span>Demo: «crea un tema océano oscuro con iconos redondos» genera la carpeta del tema y aparece acá.</span></button>`;
+  document.querySelectorAll(".themecard").forEach(c=>c.addEventListener("click",()=>previewTheme(c.dataset.theme)));
+  const cc=$("createCardBtn"); if(cc)cc.addEventListener("click",createCustomFromInput);
+  $("applyThemeBtn").disabled = previewId===appliedId;
+  $("applyThemeBtn").textContent = previewId===appliedId ? "Tema aplicado" : "Aplicar tema";
+  $("undoThemeBtn").disabled = !beforeApplyId;
+  const t=themeById(previewId);
+  $("themeNote").textContent = t.id===appliedId
+    ? `«${t.name}» está aplicado (demo). Toca otra tarjeta para previsualizar sin guardar.`
+    : `Vista previa: «${t.name}» (demo, sin guardar). La franja superior anticipa la estantería del Modo TV. Aplicar guarda el tema y deja Deshacer.`;
+}
+function previewTheme(id){
+  const t=themeById(id); if(!t)return;
+  previewId=id; applyThemeVisual(t); pendingAccent=null; renderThemes();
+  if(typeof welcomeOpen!=="undefined"&&welcomeOpen){wThemeIdx=THEMES.findIndex(x=>x.id===id);renderWelcomeThemes();}
+  showToast(`Demo (mock): vista previa «${t.name}» · Aplicar para guardar`);
+}
+function applyTheme(){
+  const t=themeById(previewId); if(!t||t.id===appliedId)return;
+  beforeApplyId=appliedId; appliedId=t.id; renderThemes();
+  showToast(`Demo: tema «${t.name}» aplicado y guardado (shell.json theme:${t.id}) · snapshot listo para Deshacer`);
+}
+function undoTheme(){
+  if(!beforeApplyId)return;
+  const back=themeById(beforeApplyId); beforeApplyId=null;
+  appliedId=back.id; previewId=back.id; applyThemeVisual(back); renderThemes();
+  showToast(`Demo: deshecho · vuelve «${back.name}»`);
+}
+function createCustomTheme(name){
+  const clean=(name||"").trim()||"Mi tema";
+  const slug=clean.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"mi-tema";
+  const id=slug+"-demo";
+  if(themeById(id)){previewTheme(id);return;}
+  const ocean=/oc[eé]ano/i.test(clean);
+  THEMES.push(ocean
+    ? {id,name:clean,author:"Creado con SofIA · demo",desc:"Océano oscuro, iconos redondos",accent:"#1FB6D8",accent2:"#0B6FA4",wall:["#14607E","#0A3553","#07203A"],shape:"circle",dock:"solid",wa:.80,shelf:["#1FB6D8","#0B6FA4","#14457E"]}
+    : {id,name:clean,author:"Creado con SofIA · demo",desc:"Tema personalizado (demo)",accent:"#388CF8",accent2:"#7A3FF2",wall:["#31478F","#232F5C","#3A2566"],shape:"squircle",dock:"glass",wa:.62,shelf:["#388CF8","#7A3FF2","#FF5F9E"]});
+  previewTheme(id);
+  showToast(`Demo (mock): tema «${clean}» creado en ~/.local/share/sofia/themes/${id}/ · Aplicar para fijarlo`);
+}
+function createCustomFromInput(){createCustomTheme($("customThemeName").value||"Océano oscuro");}
+$("applyThemeBtn").addEventListener("click",applyTheme);
+$("undoThemeBtn").addEventListener("click",undoTheme);
+$("createThemeBtn").addEventListener("click",createCustomFromInput);
+
+/* Fondos demo: elegir fondo PROPONE el acento (derivado); se fija con el tema. */
+const WALLS={sofia:["#388CF8","#31478F","#3A2566"],amanecer:["#FF5F9E","#6E3560","#57284A"],bosque:["#1FA97A","#26506B","#1E4D3E"]};
+function setWall(name,quiet){
+  const w=WALLS[name];if(!w)return;
+  pendingAccent=w[0];
+  document.querySelector(".wall").style.background=wallBg(w[0],w);
+  document.querySelectorAll(".sw").forEach(s=>s.setAttribute("aria-pressed",String(s.dataset.wall===name)));
+  if(!quiet)showToast(`Demo: fondo «${name}» · acento propuesto ${w[0]} (derivado del fondo). Fijalo con Aplicar en Temas (T).`);
+}
+document.querySelectorAll(".sw").forEach(s=>s.addEventListener("click",()=>setWall(s.dataset.wall)));
+
+/* Nivel gráfico: ?tier=basic|balanced|high */
+const params=new URLSearchParams(location.search);
+function setTier(t){
+  document.body.classList.remove("tier-basic","tier-balanced","tier-high");document.body.classList.add("tier-"+t);
+  document.querySelectorAll(".tierbtns button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.tier===t)));
+}
+setTier(["basic","balanced","high"].includes(params.get("tier"))?params.get("tier"):"high");
+document.querySelectorAll(".tierbtns button").forEach(b=>b.addEventListener("click",()=>setTier(b.dataset.tier)));
+
+/* ── Bienvenida · Decisión al ingresar: paso 1 modo, paso 2 tema.
+   En producto aparece solo sin preferencias (shell.json sin homeMode/theme ni
+   welcomeSeen). Mock: estado inicial salvo ?welcome=0; guardado simulado. ── */
+const WMODES=[
+ {id:"tv",nm:"Modo TV",ds:"Pantalla completa tipo televisión, para mirar desde lejos con el control remoto.",tag:"Desde el sillón",
+  prev:`<div class="miniprev mini-tv"><div class="shelfmini"><i style="background:linear-gradient(135deg,#388CF8,#141B30)"></i><i style="background:linear-gradient(135deg,#7A3FF2,#141B30)"></i><i style="background:linear-gradient(135deg,#FF5F9E,#141B30)"></i></div><div class="dotsmini"><i></i><i></i><i></i><i></i></div></div>`},
+ {id:"fusion",nm:"Hogar iOS + Android",ds:"El inicio fusionado de todos los días: tus apps, widgets y búsqueda en pantalla completa (Esc vuelve a la ventana).",tag:"Recomendado para el escritorio",
+  prev:`<div class="miniprev mini-fusion"><div class="gridmini">${["#388CF8","#F0762E","#FFC53D","#FF5F9E","#7A3FF2","#FA4455","#2DBE8A","#3E7CB1"].map(c=>`<i style="background:${c}"></i>`).join("")}</div><div class="dockmini"></div></div>`},
+ {id:"classic",nm:"Escritorio clásico",ds:"El de siempre, sin Shell al entrar. La Shell se abre a pedido, en ventana sobre el escritorio.",tag:"Como toda la vida",
+  prev:`<div class="miniprev mini-classic"><div class="deskicons">${["#388CF8","#7A3FF2","#FF5F9E","#2DBE8A","#F0762E","#8E9AAF"].map(c=>`<i><b style="background:${c}"></b><s></s></i>`).join("")}</div><div class="taskbar"></div></div>`}
+];
+let welcomeOpen=false, welcomeStep=1, welcomeMode="fusion", wModeIdx=1, wThemeIdx=0, welcomeSeen=false;
+function renderWelcomeModes(){
+  $("modeCards").innerHTML=WMODES.map((m,i)=>`<button class="wcard${i===wModeIdx?" sel":""}" role="option" aria-selected="${i===wModeIdx}" data-mode="${m.id}" aria-label="${m.nm}">
+    ${m.prev}<span class="nm">${m.nm}</span><span class="ds">${m.ds}</span><span class="tag">${m.tag}</span></button>`).join("");
+  document.querySelectorAll(".wcard").forEach(c=>{
+    c.addEventListener("mouseenter",()=>{wModeIdx=WMODES.findIndex(m=>m.id===c.dataset.mode);renderWelcomeModes();});
+    c.addEventListener("click",()=>selectWelcomeMode(c.dataset.mode));
+  });
+}
+function renderWelcomeThemes(){
+  $("welcomeThemes").innerHTML=THEMES.map((t,i)=>`<button class="wtheme${i===wThemeIdx&&t.id===previewId?" sel":""}" role="option" aria-selected="${i===wThemeIdx}" data-theme="${t.id}" aria-label="Tema ${t.name}">
+    <span class="band" style="background:linear-gradient(90deg,${t.shelf[0]},${t.shelf[1]} 55%,${t.shelf[2]})"></span>
+    <span class="bd"><span class="nm">${t.name}</span><span class="au">${t.author}</span>
+    <span class="minis">${t.shelf.map(c=>`<i style="background:${c};border-radius:${shapeRadius(t.shape)}"></i>`).join("")}</span></span></button>`).join("");
+  document.querySelectorAll(".wtheme").forEach(c=>{
+    c.addEventListener("mouseenter",()=>{const i=THEMES.findIndex(t=>t.id===c.dataset.theme);if(i>=0&&$$wthemeSel()!==i){wThemeIdx=i;previewTheme(c.dataset.theme);}});
+    c.addEventListener("click",()=>{wThemeIdx=THEMES.findIndex(t=>t.id===c.dataset.theme);previewTheme(c.dataset.theme);renderWelcomeThemes();});
+  });
+}
+function $$wthemeSel(){return wThemeIdx;}
+function showWelcome(step){
+  welcomeOpen=true; welcomeStep=step===2?2:1;
+  $("welcome").hidden=false;
+  $("wStep1").classList.toggle("on",welcomeStep===1);
+  $("wStep2").classList.toggle("on",welcomeStep===2);
+  if(welcomeStep===2){wThemeIdx=Math.max(0,THEMES.findIndex(t=>t.id===previewId));}
+  renderWelcomeModes();renderWelcomeThemes();syncWelcomeChip();
+}
+function syncWelcomeChip(){
+  const m=WMODES.find(x=>x.id===welcomeMode);
+  $("modeChip").textContent="Modo elegido: "+(m?m.nm:"—")+" · podés cambiarlo con Atrás";
+}
+function selectWelcomeMode(id){
+  welcomeMode=id; wModeIdx=WMODES.findIndex(m=>m.id===id);
+  welcomeStep=2; $("wStep1").classList.remove("on"); $("wStep2").classList.add("on");
+  wThemeIdx=Math.max(0,THEMES.findIndex(t=>t.id===previewId));
+  renderWelcomeModes();renderWelcomeThemes();syncWelcomeChip();
+  showToast("Demo (mock): modo «"+id+"» elegido · ahora el tema");
+}
+function finishWelcome(){
+  const t=themeById(previewId);
+  if(t&&t.id!==appliedId){beforeApplyId=appliedId;appliedId=t.id;}
+  welcomeSeen=true; welcomeOpen=false; $("welcome").hidden=true;
+  renderThemes();
+  const pref=`{homeMode:"${welcomeMode}", theme:"${appliedId}", welcomeSeen:true}`;
+  if(welcomeMode==="tv"){setTV(true);showToast("Demo (mock): guardado "+pref+" · entra al Modo TV a pantalla completa");}
+  else if(welcomeMode==="fusion"){setView("home");setFS(true);showToast("Demo (mock): guardado "+pref+" · entra al Hogar a pantalla completa (Esc vuelve a la ventana)");}
+  else{showToast("Demo (mock): guardado "+pref+" · la Shell se cierra y queda el escritorio clásico");}
+}
+function welcomeMove(d){
+  if(welcomeStep===1){wModeIdx=Math.max(0,Math.min(2,wModeIdx+d));welcomeMode=WMODES[wModeIdx].id;renderWelcomeModes();syncWelcomeChip();}
+  else{wThemeIdx=Math.max(0,Math.min(THEMES.length-1,wThemeIdx+d));previewTheme(THEMES[wThemeIdx].id);renderWelcomeThemes();}
+}
+function welcomeActivate(){
+  if(welcomeStep===1){selectWelcomeMode(WMODES[wModeIdx].id);return;}
+  finishWelcome();
+}
+$("wBackBtn").addEventListener("click",()=>{welcomeStep=1;$("wStep2").classList.remove("on");$("wStep1").classList.add("on");renderWelcomeModes();});
+$("wFinishBtn").addEventListener("click",finishWelcome);
+$("reopenWelcome").addEventListener("click",()=>{toggleCC(false);showWelcome(1);showToast("Demo (mock): elegir de nuevo · en el producto, la misma bienvenida desde Panel rápido");});
+
+/* query params para capturas deterministas */
+const qp=new URLSearchParams(location.search);
+renderCC();syncBubbles();setPage(0);applyFocus();renderThemes();
+if(qp.get("page")==="2")setPage(1);
+if(qp.get("page")==="2"){F={page:1,idx:8};applyFocus();}
+if(qp.get("cc")==="1")toggleCC(true);
+if(qp.get("lib")==="1")setView("lib");
+if(qp.get("theme")&&themeById(qp.get("theme"))){previewTheme(qp.get("theme"));applyTheme();}
+if(qp.get("view")==="temas")setView("themes");
+if(qp.get("wall")&&WALLS[qp.get("wall")])setWall(qp.get("wall"),true);
+/* Bienvenida: estado inicial salvo ?welcome=0 (capturas del Inicio ya decidido) */
+if(qp.get("welcome")!=="0")showWelcome(qp.get("welcome")==="theme"?2:1);
+window.SofiaHome={setPage,setFocus,moveFocus,toggleCC,setTier,setWall,setView,getFocus:()=>({...F}),openApp,previewTheme,applyTheme,undoTheme,createCustomTheme,getTheme:()=>({appliedId,previewId}),showWelcome,selectWelcomeMode,finishWelcome,getWelcome:()=>({open:welcomeOpen,step:welcomeStep,mode:welcomeMode,seen:welcomeSeen})};
+</script>
+</body>
+</html>
