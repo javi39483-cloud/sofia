@@ -802,8 +802,24 @@ Window {
     }
 
     function toggleTv() {
-        tvMode = !tvMode;
-        if (tvMode) root.enterHomeFullscreen(); else root.hide();
+        if (!tvMode) {
+            tvMode = true;
+            root.enterHomeFullscreen();
+        } else if (root.homeModePref === "tv" || root.homeModePref === "fusion") {
+            // Desktop modes ARE the operating system desktop: toggling
+            // TV off must land on the classic desktop (pref written,
+            // Plasma restarted by modewatch/applyHomeMode), NEVER
+            // just hide the Shell while homeMode stays tv/fusion —
+            // plasmashell is stopped in those modes, so a bare hide()
+            // left a black screen (live-demo defect 2026-12-15 via
+            // the TopBar Modo TV pill and Esc).
+            root.applyHomeModeUI("classic", true);
+            glowTimer.restart();
+            return;
+        } else {
+            tvMode = false;
+            root.hide();
+        }
         glowTimer.restart();
     }
 
@@ -1047,6 +1063,19 @@ Window {
                         onClicked: {
                             var aid = root.focusedForeignId !== ""
                                 ? root.focusedForeignId : bridge.activeWindowId();
+                            if (aid === "" || root.runningWindowById(aid) === null) {
+                                // Fallback (live-demo defect 2026-12-15:
+                                // button dead when the Shell itself held
+                                // focus and the sticky id was cleared):
+                                // runningWindows contains only foreign
+                                // apps, so take the newest non-minimized.
+                                for (var wi = root.runningWindows.length - 1; wi >= 0; wi--) {
+                                    if (!root.runningWindows[wi].minimized) {
+                                        aid = root.runningWindows[wi].id;
+                                        break;
+                                    }
+                                }
+                            }
                             if (aid !== "" && root.runningWindowById(aid) !== null) {
                                 // Pseudo-fullscreen, NOT _NET_WM_STATE_FULLSCREEN:
                                 // a true-FS app sits above the bar for input,
@@ -1295,6 +1324,21 @@ Window {
     }
 
     // ---- Panel rápido: conectividad (bridge guards; empty lists are fine) ----
+    function toggleWifiAndSearch() {
+        if (typeof bridge === "undefined" || !bridge
+                || typeof bridge.toggleWifi !== "function") return;
+        bridge.toggleWifi();
+        // Turning WiFi on must OPEN the networks panel (live-demo
+        // defect 2026-12-15: the toggle alone left users staring at
+        // a switch with no way to pick a network): search right
+        // away and scroll the Redes WiFi card into view.
+        if (bridge.wifiOn) {
+            root.refreshWifiNetworks();
+            var maxY = Math.max(0, quickFlick.contentHeight - quickFlick.height);
+            quickFlick.contentY = Math.min(maxY, Math.max(0, wifiCard.y - 8));
+        }
+    }
+
     function refreshWifiNetworks() {
         wifiNetworksModel.clear();
         wifiSelectedSsid = "";
@@ -2831,7 +2875,7 @@ Window {
                         root.page = "ia";
                         root.refreshIaStatus();
                     }
-                    onWifiToggleRequested: bridge.toggleWifi()
+                    onWifiToggleRequested: root.toggleWifiAndSearch()
                     onSoundToggleRequested: bridge.toggleMute()
                     onThemePreviewRequested: root.applyThemeTokens(theme)
                     onThemeApplyRequested: root.applyThemeId(theme)
@@ -3777,6 +3821,7 @@ Window {
                 }
 
                 Flickable {
+                    id: quickFlick
                     anchors.fill: parent
                     clip: true
                     contentHeight: quickColumn.implicitHeight
@@ -3923,10 +3968,10 @@ Window {
                                     MouseArea {
                                         id: wifiBtnMouse
                                         anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                        onClicked: bridge.toggleWifi()
+                                        onClicked: root.toggleWifiAndSearch()
                                     }
-                                    Keys.onReturnPressed: bridge.toggleWifi()
-                                    Keys.onEnterPressed: bridge.toggleWifi()
+                                    Keys.onReturnPressed: root.toggleWifiAndSearch()
+                                    Keys.onEnterPressed: root.toggleWifiAndSearch()
                                 }
                                 Text {
                                     Layout.fillWidth: true
@@ -3940,6 +3985,7 @@ Window {
 
                     // Redes WiFi (nmcli scan + connect)
                     Rectangle {
+                        id: wifiCard
                         Layout.fillWidth: true; Layout.preferredHeight: 442; radius: 20
                         color: root.cardColor; border.color: root.cardBorder; border.width: 1
 
@@ -4525,6 +4571,11 @@ Window {
                                                 root.homeModePref = bridge.homeMode;
                                             if (nv) {
                                                 if (!root.tvMode) { root.tvMode = true; root.enterHomeFullscreen(); }
+                                            } else if (root.tvMode
+                                                       && (root.homeModePref === "tv" || root.homeModePref === "fusion")) {
+                                                // Never bare-hide over a
+                                                // stopped Plasma: go classic.
+                                                root.applyHomeModeUI("classic", true);
                                             } else if (root.tvMode) {
                                                 root.tvMode = false; root.hide();
                                             }
@@ -4646,7 +4697,15 @@ Window {
                         wrapMode: Text.Wrap
                     }
 
-                    Item { Layout.fillHeight: true }
+                    // Fixed-height bottom spacer (was fillHeight, which
+                    // made implicitHeight depend on the Flickable
+                    // viewport -> binding loop on contentHeight at
+                    // every tvMode flip). 72 px in TV/Fusion keeps the
+                    // last card clear of the bottom bar.
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: root.tvMode ? 72 : 12
+                    }
                 }
                 }
             }
@@ -5050,6 +5109,15 @@ Window {
                             text: "Seguridad: sin escritura en /usr ni /etc · los temas son solo datos (imagen+json validados; nada ejecutable) · sin editar archivos de configuración a mano (todo por operaciones validadas) · sin cambios de arranque (GRUB/Plymouth intactos) · sin descargas al importar (archivo local) · un tema inválido no toca el tema actual."
                             color: root.faintText; font.pixelSize: 11
                             font.family: "Sans Serif"
+                        }
+                        // Bottom padding in TV/Fusion: the bottom bar
+                        // (separate Above window) covers the last 56 px
+                        // of the root window, so this page needs
+                        // trailing room to scroll fully clear of it
+                        // (live-demo defect 2026-12-15, Temas section).
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: root.tvMode ? 72 : 12
                         }
                     }
                 }

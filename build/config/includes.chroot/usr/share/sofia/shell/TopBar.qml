@@ -161,9 +161,16 @@ RowLayout {
         }
     }
 
-    // Close (incumbent)
+    // Close — windowed Shell only. In TV/Fusion desktop modes this
+    // IS the operating system desktop, so it gets no close button
+    // (live-demo defect 2026-12-15: a desktop must not offer exit).
+    // Opacity/enabled instead of visible: hiding a layout child at
+    // the fullscreen-flip instant churned relayout during the mode
+    // transition (bisect 2026-12-16); fade-out is layout-stable.
     Rectangle {
         id: closeBtn
+        opacity: barRoot.tvMode ? 0 : 1
+        enabled: !barRoot.tvMode
         Layout.preferredWidth: 44; Layout.preferredHeight: 44; radius: 16
         color: closeMouse.pressed ? "#66FFFFFF" : (closeMouse.containsMouse ? "#4DFFFFFF" : "#26FFFFFF")
         border.color: closeBtn.activeFocus ? "#6AA6FF" : "#59FFFFFF"
