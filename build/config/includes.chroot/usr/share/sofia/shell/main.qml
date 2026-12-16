@@ -92,6 +92,18 @@ Window {
     property var runningWindows: []
     property string homeStorageText: "Sin datos de disco"
     property real homeStorageRatio: 0
+    // ---- Panel rápido: conectividad (WiFi redes / Bluetooth / audio / discos) ----
+    property string wifiSelectedSsid: ""
+    property string wifiStatusText: ""
+    property string bluetoothStateText: "Sin datos"
+    property string bluetoothStatusText: ""
+    property string audioStatusText: ""
+    property string storageStatusText: ""
+    ListModel { id: wifiNetworksModel }
+    ListModel { id: bluetoothDevicesModel }
+    ListModel { id: audioSinksModel }
+    ListModel { id: audioSourcesModel }
+    ListModel { id: storageDevicesModel }
     property bool tvHomePref: true
     // ---- Fusion home + themes (DESIGN SS5/SS11/SS12) ----
     // homeModePref is "" while undecided (first run: the welcome
@@ -259,9 +271,11 @@ Window {
         if (mode === "tv") {
             page = "apps";
             if (!tvMode) toggleTv(); else enterHomeFullscreen();
+            Qt.callLater(function(){ root.enterHomeFullscreen(); });
         } else if (mode === "fusion") {
             page = "inicio";
             if (!tvMode) toggleTv(); else enterHomeFullscreen();
+            Qt.callLater(function(){ root.enterHomeFullscreen(); });
         } else if (tvMode) {
             // Classic is the desktop itself: the Shell withdraws
             // completely (no window over Plasma). Re-entry via
@@ -807,6 +821,7 @@ Window {
         root.visibility = Window.Windowed;
         root.setGeometry(0, 0, Screen.width, Screen.height);
         root.raise();
+        if (typeof root.requestActivate === "function") root.requestActivate();
         if (typeof bridge !== "undefined" && bridge
                 && typeof bridge.raiseShellWindow === "function")
             bridge.raiseShellWindow();
@@ -835,6 +850,12 @@ Window {
                     bridge.raiseShellWindow();
             }
         }
+    }
+
+    Timer {
+        id: finishGeomTimer
+        interval: 800; repeat: false
+        onTriggered: { if (root.tvMode) root.enterHomeFullscreen(); }
     }
 
     // Fullscreen persistence (user defect 2026-12-13): launching an app
@@ -1271,6 +1292,107 @@ Window {
                 homeStorageText = "Sin datos de disco"; homeStorageRatio = 0;
             }
         } catch (e) { homeStorageText = "Sin datos de disco"; homeStorageRatio = 0; }
+    }
+
+    // ---- Panel rápido: conectividad (bridge guards; empty lists are fine) ----
+    function refreshWifiNetworks() {
+        wifiNetworksModel.clear();
+        wifiSelectedSsid = "";
+        if (typeof bridge === "undefined" || !bridge
+                || typeof bridge.wifiNetworks !== "function") {
+            wifiStatusText = "Sin redes encontradas (¿WiFi activado?)";
+            return;
+        }
+        var lines = [];
+        try { lines = bridge.wifiNetworks() || []; } catch (e) { lines = []; }
+        if (typeof lines === "string") lines = lines.split("\n");
+        for (var i = 0; i < lines.length; i++) {
+            var p = ("" + lines[i]).split("|");
+            if (!p[0]) continue;
+            wifiNetworksModel.append({ ssid: p[0], sig: p[1] || "",
+                                       security: p[2] || "", inuse: p[3] || "" });
+        }
+        wifiStatusText = wifiNetworksModel.count > 0
+            ? (wifiNetworksModel.count + " red(es) encontrada(s)")
+            : "Sin redes encontradas (¿WiFi activado?)";
+    }
+
+    function refreshBluetoothState() {
+        bluetoothStateText = "Sin datos";
+        if (typeof bridge === "undefined" || !bridge
+                || typeof bridge.bluetoothPowered !== "function") return;
+        var on = false;
+        try { on = bridge.bluetoothPowered(); } catch (e) { on = false; }
+        bluetoothStateText = on ? "Encendido" : "Apagado";
+    }
+
+    function refreshBluetoothDevices() {
+        bluetoothDevicesModel.clear();
+        if (typeof bridge === "undefined" || !bridge
+                || typeof bridge.bluetoothDevices !== "function") {
+            bluetoothStatusText = "Sin dispositivos encontrados";
+            return;
+        }
+        var lines = [];
+        try { lines = bridge.bluetoothDevices() || []; } catch (e) { lines = []; }
+        if (typeof lines === "string") lines = lines.split("\n");
+        for (var i = 0; i < lines.length; i++) {
+            var p = ("" + lines[i]).split("|");
+            if (!p[0]) continue;
+            bluetoothDevicesModel.append({ mac: p[0], name: p[1] ? p[1] : p[0] });
+        }
+        bluetoothStatusText = bluetoothDevicesModel.count > 0
+            ? (bluetoothDevicesModel.count + " dispositivo(s) encontrado(s)")
+            : "Sin dispositivos encontrados";
+    }
+
+    function refreshAudioDevices() {
+        audioSinksModel.clear();
+        audioSourcesModel.clear();
+        var i, p;
+        if (typeof bridge !== "undefined" && bridge
+                && typeof bridge.audioSinks === "function") {
+            var sinks = [];
+            try { sinks = bridge.audioSinks() || []; } catch (e) { sinks = []; }
+            if (typeof sinks === "string") sinks = sinks.split("\n");
+            for (i = 0; i < sinks.length; i++) {
+                p = ("" + sinks[i]).split("|");
+                if (!p[0]) continue;
+                audioSinksModel.append({ name: p[0], isDefault: p[1] || "" });
+            }
+        }
+        if (typeof bridge !== "undefined" && bridge
+                && typeof bridge.audioSources === "function") {
+            var sources = [];
+            try { sources = bridge.audioSources() || []; } catch (e) { sources = []; }
+            if (typeof sources === "string") sources = sources.split("\n");
+            for (i = 0; i < sources.length; i++) {
+                p = ("" + sources[i]).split("|");
+                if (!p[0]) continue;
+                audioSourcesModel.append({ name: p[0], isDefault: p[1] || "" });
+            }
+        }
+        if (audioSinksModel.count === 0 && audioSourcesModel.count === 0)
+            audioStatusText = "Sin dispositivos de audio";
+    }
+
+    function refreshStorageDevices() {
+        storageDevicesModel.clear();
+        if (typeof bridge === "undefined" || !bridge
+                || typeof bridge.storageDevices !== "function") {
+            storageStatusText = "Sin discos montados detectados";
+            return;
+        }
+        var devs = [];
+        try { devs = JSON.parse(bridge.storageDevices()) || []; } catch (e) { devs = []; }
+        for (var i = 0; i < devs.length; i++) {
+            var d = devs[i];
+            if (!d) continue;
+            storageDevicesModel.append({ name: d.name || "", size: d.size || "",
+                                         type: d.type || "", mount: d.mount || "",
+                                         fstype: d.fstype || "" });
+        }
+        storageStatusText = storageDevicesModel.count > 0 ? "" : "Sin discos montados detectados";
     }
 
     function contentRect() {
@@ -2853,6 +2975,7 @@ Window {
                         id: grid
                         visible: !root.filesOnly
                         Layout.fillWidth: true; Layout.fillHeight: true
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 12; minimumSize: 0.18; anchors.right: parent.right; anchors.rightMargin: 2; background: Rectangle { implicitWidth: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitWidth: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
                         cellWidth: (root.tvMode ? 208 : 180) * root.iconScaleFactor
                         cellHeight: (root.tvMode ? 204 : 176) * root.iconScaleFactor
                         clip: true
@@ -2949,6 +3072,7 @@ Window {
                                 Layout.fillWidth: true; Layout.fillHeight: true
                                 clip: true
                                 activeFocusOnTab: false
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 12; minimumSize: 0.18; anchors.right: parent.right; anchors.rightMargin: 2; background: Rectangle { implicitWidth: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitWidth: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
                                 model: root.fileResults
                                 delegate: Rectangle {
                                     width: parent.width; height: 44; radius: 12
@@ -3141,6 +3265,7 @@ Window {
                             id: deskGrid
                             anchors.fill: parent; anchors.margins: 12
                             clip: true
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 12; minimumSize: 0.18; anchors.right: parent.right; anchors.rightMargin: 2; background: Rectangle { implicitWidth: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitWidth: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
                             cellWidth: ((root.deskIconSize === "grande" ? 156 : (root.deskIconSize === "pequeno" ? 108 : 132)) + (root.tvMode ? 24 : 0))
                             cellHeight: ((root.deskIconSize === "grande" ? 152 : (root.deskIconSize === "pequeno" ? 106 : 128)) + (root.tvMode ? 24 : 0))
                             model: root.deskEntries
@@ -3502,6 +3627,7 @@ Window {
                         id: ejecList
                         Layout.fillWidth: true; Layout.fillHeight: true
                         clip: true; spacing: 8
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 12; minimumSize: 0.18; anchors.right: parent.right; anchors.rightMargin: 2; background: Rectangle { implicitWidth: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitWidth: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
                         model: root.runningWindows
                         currentIndex: 0
                         activeFocusOnTab: false
@@ -3642,9 +3768,24 @@ Window {
             Item {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 visible: root.page === "quick"
+                onVisibleChanged: {
+                    if (visible) {
+                        root.refreshBluetoothState();
+                        root.refreshAudioDevices();
+                        root.refreshStorageDevices();
+                    }
+                }
+
+                Flickable {
+                    anchors.fill: parent
+                    clip: true
+                    contentHeight: quickColumn.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 12; minimumSize: 0.18; anchors.right: parent.right; anchors.rightMargin: 2; background: Rectangle { implicitWidth: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitWidth: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
 
                 ColumnLayout {
-                    anchors.fill: parent
+                    id: quickColumn
+                    width: parent.width
                     spacing: 12
 
                     ColumnLayout {
@@ -3792,6 +3933,548 @@ Window {
                                     text: "nmcli \u00b7 radio wifi"
                                     color: root.faintText; font.pixelSize: 11; font.family: "Sans Serif"
                                     maximumLineCount: 1; elide: Text.ElideRight
+                                }
+                            }
+                        }
+                    }
+
+                    // Redes WiFi (nmcli scan + connect)
+                    Rectangle {
+                        Layout.fillWidth: true; Layout.preferredHeight: 442; radius: 20
+                        color: root.cardColor; border.color: root.cardBorder; border.width: 1
+
+                        ColumnLayout {
+                            anchors.fill: parent; anchors.margins: 16; spacing: 8
+
+                            Text {
+                                text: "Redes WiFi"; color: root.inkText
+                                font.pixelSize: 18; font.bold: true; font.family: "Sans Serif"
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 8
+                                Rectangle {
+                                    Layout.preferredWidth: 150; Layout.preferredHeight: 42; radius: 16
+                                    gradient: Gradient {
+                                        GradientStop { position: 0.0; color: root.sofiaBlue }
+                                        GradientStop { position: 1.0; color: root.sofiaViolet }
+                                    }
+                                    Text {
+                                        anchors.centerIn: parent; text: "Buscar redes"
+                                        color: "white"; font.pixelSize: 14; font.bold: true
+                                        font.family: "Sans Serif"
+                                    }
+                                    MouseArea {
+                                        id: wifiSearchMouse
+                                        anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.refreshWifiNetworks()
+                                    }
+                                }
+                                Rectangle {
+                                    Layout.preferredWidth: 120; Layout.preferredHeight: 42; radius: 16
+                                    color: "#283044"; border.color: root.cardBorder; border.width: 1
+                                    Text {
+                                        anchors.centerIn: parent; text: "Actualizar"
+                                        color: root.inkText; font.pixelSize: 13; font.bold: true
+                                        font.family: "Sans Serif"
+                                    }
+                                    MouseArea {
+                                        id: wifiRefreshMouse
+                                        anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.refreshWifiNetworks()
+                                    }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: root.wifiStatusText; color: root.subText
+                                    font.pixelSize: 12; font.family: "Sans Serif"
+                                    wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+                                }
+                            }
+                            Item {
+                                Layout.fillWidth: true; Layout.preferredHeight: 150
+                                ListView {
+                                    id: wifiNetworksList
+                                    anchors.fill: parent
+                                    clip: true
+                                    model: wifiNetworksModel
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 12; minimumSize: 0.18; anchors.right: parent.right; anchors.rightMargin: 2; background: Rectangle { implicitWidth: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitWidth: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
+                                    delegate: Rectangle {
+                                        width: parent.width; height: 44; radius: 12
+                                        color: root.wifiSelectedSsid === ssid ? "#2A3B66" : "transparent"
+                                        border.color: root.wifiSelectedSsid === ssid ? "#6AA6FF" : "transparent"
+                                        border.width: 1
+                                        Text {
+                                            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                                            verticalAlignment: Text.AlignVCenter
+                                            text: ssid + (inuse !== "" && inuse !== "0" && inuse !== "false" ? " *" : "")
+                                                  + "  ·  " + sig + "%  ·  " + (security !== "" ? security : "sin seguridad")
+                                            color: root.inkText; font.pixelSize: 13; font.family: "Sans Serif"
+                                            elide: Text.ElideRight; maximumLineCount: 1
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.wifiSelectedSsid = ssid
+                                        }
+                                    }
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: wifiNetworksModel.count === 0
+                                    text: "Sin redes encontradas (¿WiFi activado?)"
+                                    color: root.subText; font.pixelSize: 13; font.family: "Sans Serif"
+                                }
+                            }
+                            Text {
+                                text: "Contraseña (si la red la pide)"; color: root.subText
+                                font.pixelSize: 12; font.family: "Sans Serif"
+                            }
+                            Rectangle {
+                                Layout.fillWidth: true; Layout.preferredHeight: 40; radius: 14
+                                color: "#283044"
+                                border.color: wifiPasswordField.activeFocus ? root.sofiaBlue : "#1F2A3D"
+                                border.width: wifiPasswordField.activeFocus ? 2 : 1
+                                TextField {
+                                    id: wifiPasswordField
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12; anchors.rightMargin: 12
+                                    verticalAlignment: Text.AlignVCenter
+                                    echoMode: TextInput.Password
+                                    background: Rectangle { color: "transparent" }
+                                    color: root.inkText; font.pixelSize: 13; font.family: "Sans Serif"
+                                    placeholderText: "Contraseña de la red"
+                                    placeholderTextColor: root.faintText
+                                    selectByMouse: true
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 8
+                                Rectangle {
+                                    Layout.preferredWidth: 150; Layout.preferredHeight: 44; radius: 16
+                                    gradient: Gradient {
+                                        GradientStop { position: 0.0; color: root.sofiaBlue }
+                                        GradientStop { position: 1.0; color: root.sofiaViolet }
+                                    }
+                                    Text {
+                                        anchors.centerIn: parent; text: "Conectar"
+                                        color: "white"; font.pixelSize: 14; font.bold: true
+                                        font.family: "Sans Serif"
+                                    }
+                                    MouseArea {
+                                        id: wifiConnectMouse
+                                        anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (root.wifiSelectedSsid === "") {
+                                                root.wifiStatusText = "Elegí una red primero";
+                                                return;
+                                            }
+                                            root.wifiStatusText = "Conectando...";
+                                            var ok = false;
+                                            if (typeof bridge !== "undefined" && bridge
+                                                    && typeof bridge.connectWifi === "function") {
+                                                try { ok = bridge.connectWifi(root.wifiSelectedSsid, wifiPasswordField.text); } catch (e) { ok = false; }
+                                            }
+                                            root.wifiStatusText = ok ? "Conectado" : "No se pudo conectar";
+                                        }
+                                    }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: root.wifiSelectedSsid !== "" ? ("Red elegida: " + root.wifiSelectedSsid) : "Tocá una red para elegirla."
+                                    color: root.faintText; font.pixelSize: 12; font.family: "Sans Serif"
+                                    elide: Text.ElideRight; maximumLineCount: 1
+                                }
+                            }
+                        }
+                    }
+
+                    // Bluetooth (devices + connect)
+                    Rectangle {
+                        Layout.fillWidth: true; Layout.preferredHeight: 412; radius: 20
+                        color: root.cardColor; border.color: root.cardBorder; border.width: 1
+
+                        ColumnLayout {
+                            anchors.fill: parent; anchors.margins: 16; spacing: 8
+
+                            Text {
+                                text: "Bluetooth"; color: root.inkText
+                                font.pixelSize: 18; font.bold: true; font.family: "Sans Serif"
+                            }
+                            Text {
+                                text: "Estado: " + root.bluetoothStateText; color: root.subText
+                                font.pixelSize: 13; font.family: "Sans Serif"
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 8
+                                Rectangle {
+                                    Layout.preferredWidth: 230; Layout.preferredHeight: 42; radius: 16
+                                    gradient: Gradient {
+                                        GradientStop { position: 0.0; color: root.sofiaBlue }
+                                        GradientStop { position: 1.0; color: root.sofiaViolet }
+                                    }
+                                    Text {
+                                        anchors.centerIn: parent; text: "Activar/Desactivar Bluetooth"
+                                        color: "white"; font.pixelSize: 13; font.bold: true
+                                        font.family: "Sans Serif"
+                                    }
+                                    MouseArea {
+                                        id: btToggleMouse
+                                        anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (typeof bridge !== "undefined" && bridge
+                                                    && typeof bridge.toggleBluetooth === "function") {
+                                                try { bridge.toggleBluetooth(); } catch (e) { }
+                                            }
+                                            root.refreshBluetoothState();
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    Layout.preferredWidth: 190; Layout.preferredHeight: 42; radius: 16
+                                    color: "#283044"; border.color: root.cardBorder; border.width: 1
+                                    Text {
+                                        anchors.centerIn: parent; text: "Buscar dispositivos"
+                                        color: root.inkText; font.pixelSize: 13; font.bold: true
+                                        font.family: "Sans Serif"
+                                    }
+                                    MouseArea {
+                                        id: btSearchMouse
+                                        anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.refreshBluetoothDevices()
+                                    }
+                                }
+                                Item { Layout.fillWidth: true }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: "Encendé el Bluetooth del otro dispositivo y ponelo en modo visible."
+                                color: root.faintText; font.pixelSize: 11; font.family: "Sans Serif"
+                                wrapMode: Text.Wrap
+                            }
+                            Item {
+                                Layout.fillWidth: true; Layout.preferredHeight: 150
+                                ListView {
+                                    id: bluetoothListView
+                                    anchors.fill: parent
+                                    clip: true
+                                    model: bluetoothDevicesModel
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 12; minimumSize: 0.18; anchors.right: parent.right; anchors.rightMargin: 2; background: Rectangle { implicitWidth: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitWidth: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
+                                    delegate: Rectangle {
+                                        width: parent.width; height: 44; radius: 12
+                                        color: "transparent"
+                                        Text {
+                                            anchors.left: parent.left; anchors.right: parent.right
+                                            anchors.leftMargin: 10; anchors.rightMargin: 116
+                                            anchors.top: parent.top; anchors.bottom: parent.bottom
+                                            verticalAlignment: Text.AlignVCenter
+                                            text: name
+                                            color: root.inkText; font.pixelSize: 13; font.family: "Sans Serif"
+                                            elide: Text.ElideRight; maximumLineCount: 1
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                root.bluetoothStatusText = "Conectando...";
+                                                var ok = false;
+                                                if (typeof bridge !== "undefined" && bridge
+                                                        && typeof bridge.bluetoothConnect === "function") {
+                                                    try { ok = bridge.bluetoothConnect(mac); } catch (e) { ok = false; }
+                                                }
+                                                root.bluetoothStatusText = ok ? "Conectado" : "No se pudo conectar";
+                                            }
+                                        }
+                                        Rectangle {
+                                            anchors.right: parent.right; anchors.rightMargin: 8
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 98; height: 30; radius: 15
+                                            color: "#283044"; border.color: root.cardBorder; border.width: 1
+                                            Text {
+                                                anchors.centerIn: parent; text: "Desconectar"
+                                                color: root.inkText; font.pixelSize: 11; font.bold: true
+                                                font.family: "Sans Serif"
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    var ok2 = false;
+                                                    if (typeof bridge !== "undefined" && bridge
+                                                            && typeof bridge.bluetoothDisconnect === "function") {
+                                                        try { ok2 = bridge.bluetoothDisconnect(mac); } catch (e) { ok2 = false; }
+                                                    }
+                                                    root.bluetoothStatusText = ok2 ? "Desconectado" : "No se pudo desconectar";
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: bluetoothDevicesModel.count === 0
+                                    text: "Sin dispositivos encontrados"
+                                    color: root.subText; font.pixelSize: 13; font.family: "Sans Serif"
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.bluetoothStatusText; color: root.subText
+                                font.pixelSize: 12; font.family: "Sans Serif"
+                                elide: Text.ElideRight; maximumLineCount: 1
+                            }
+                        }
+                    }
+
+                    // Audio ports (sinks / sources)
+                    Rectangle {
+                        Layout.fillWidth: true; Layout.preferredHeight: 424; radius: 20
+                        color: root.cardColor; border.color: root.cardBorder; border.width: 1
+
+                        ColumnLayout {
+                            anchors.fill: parent; anchors.margins: 16; spacing: 8
+
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 8
+                                Text {
+                                    text: "Audio: salida y entrada"; color: root.inkText
+                                    font.pixelSize: 18; font.bold: true; font.family: "Sans Serif"
+                                }
+                                Item { Layout.fillWidth: true }
+                                Rectangle {
+                                    Layout.preferredWidth: 170; Layout.preferredHeight: 38; radius: 16
+                                    color: "#283044"; border.color: root.cardBorder; border.width: 1
+                                    Text {
+                                        anchors.centerIn: parent; text: "Actualizar audio"
+                                        color: root.inkText; font.pixelSize: 13; font.bold: true
+                                        font.family: "Sans Serif"
+                                    }
+                                    MouseArea {
+                                        id: audioRefreshMouse
+                                        anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.refreshAudioDevices()
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "Salida de audio"; color: root.subText
+                                font.pixelSize: 13; font.bold: true; font.family: "Sans Serif"
+                            }
+                            Item {
+                                Layout.fillWidth: true; Layout.preferredHeight: 96
+                                ListView {
+                                    id: audioSinksList
+                                    anchors.fill: parent
+                                    clip: true
+                                    model: audioSinksModel
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 12; minimumSize: 0.18; anchors.right: parent.right; anchors.rightMargin: 2; background: Rectangle { implicitWidth: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitWidth: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
+                                    delegate: Rectangle {
+                                        width: parent.width; height: 40; radius: 12
+                                        color: "transparent"
+                                        Text {
+                                            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                                            verticalAlignment: Text.AlignVCenter
+                                            text: name + (isDefault === "1" || isDefault === "true" || isDefault === "*" ? " • actual" : "")
+                                            color: root.inkText; font.pixelSize: 13; font.family: "Sans Serif"
+                                            elide: Text.ElideRight; maximumLineCount: 1
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                var ok = false;
+                                                if (typeof bridge !== "undefined" && bridge
+                                                        && typeof bridge.setAudioSink === "function") {
+                                                    try { ok = bridge.setAudioSink(name); } catch (e) { ok = false; }
+                                                }
+                                                root.audioStatusText = ok ? "Salida actualizada" : "No se pudo cambiar la salida";
+                                                root.refreshAudioDevices();
+                                            }
+                                        }
+                                    }
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: audioSinksModel.count === 0
+                                    text: "Sin dispositivos de audio"
+                                    color: root.subText; font.pixelSize: 13; font.family: "Sans Serif"
+                                }
+                            }
+                            Text {
+                                text: "Entrada (micrófono)"; color: root.subText
+                                font.pixelSize: 13; font.bold: true; font.family: "Sans Serif"
+                            }
+                            Item {
+                                Layout.fillWidth: true; Layout.preferredHeight: 96
+                                ListView {
+                                    id: audioSourcesList
+                                    anchors.fill: parent
+                                    clip: true
+                                    model: audioSourcesModel
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 12; minimumSize: 0.18; anchors.right: parent.right; anchors.rightMargin: 2; background: Rectangle { implicitWidth: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitWidth: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
+                                    delegate: Rectangle {
+                                        width: parent.width; height: 40; radius: 12
+                                        color: "transparent"
+                                        Text {
+                                            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                                            verticalAlignment: Text.AlignVCenter
+                                            text: name + (isDefault === "1" || isDefault === "true" || isDefault === "*" ? " • actual" : "")
+                                            color: root.inkText; font.pixelSize: 13; font.family: "Sans Serif"
+                                            elide: Text.ElideRight; maximumLineCount: 1
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                var ok = false;
+                                                if (typeof bridge !== "undefined" && bridge
+                                                        && typeof bridge.setAudioSource === "function") {
+                                                    try { ok = bridge.setAudioSource(name); } catch (e) { ok = false; }
+                                                }
+                                                root.audioStatusText = ok ? "Entrada actualizada" : "No se pudo cambiar la entrada";
+                                                root.refreshAudioDevices();
+                                            }
+                                        }
+                                    }
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: audioSourcesModel.count === 0
+                                    text: "Sin dispositivos de audio"
+                                    color: root.subText; font.pixelSize: 13; font.family: "Sans Serif"
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.audioStatusText; color: root.subText
+                                font.pixelSize: 12; font.family: "Sans Serif"
+                                elide: Text.ElideRight; maximumLineCount: 1
+                            }
+                        }
+                    }
+
+                    // Impresoras (CUPS admin)
+                    Rectangle {
+                        Layout.fillWidth: true; Layout.preferredHeight: 104; radius: 20
+                        color: root.cardColor; border.color: root.cardBorder; border.width: 1
+
+                        RowLayout {
+                            anchors.fill: parent; anchors.margins: 16; spacing: 12
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 2
+                                Text {
+                                    text: "Impresoras"; color: root.inkText
+                                    font.pixelSize: 16; font.bold: true; font.family: "Sans Serif"
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "Abre la administración de impresión (CUPS): Agregar impresora"
+                                    color: root.subText; font.pixelSize: 12; font.family: "Sans Serif"
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                            Rectangle {
+                                Layout.preferredWidth: 150; Layout.preferredHeight: 42; radius: 16
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: root.sofiaBlue }
+                                    GradientStop { position: 1.0; color: root.sofiaViolet }
+                                }
+                                Text {
+                                    anchors.centerIn: parent; text: "Impresoras"
+                                    color: "white"; font.pixelSize: 14; font.bold: true
+                                    font.family: "Sans Serif"
+                                }
+                                MouseArea {
+                                    id: printersMouse
+                                    anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (typeof bridge !== "undefined" && bridge
+                                                && typeof bridge.openPrinters === "function") {
+                                            try { bridge.openPrinters(); } catch (e) { }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Discos (storage devices)
+                    Rectangle {
+                        Layout.fillWidth: true; Layout.preferredHeight: 282; radius: 20
+                        color: root.cardColor; border.color: root.cardBorder; border.width: 1
+
+                        ColumnLayout {
+                            anchors.fill: parent; anchors.margins: 16; spacing: 8
+
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 8
+                                Text {
+                                    text: "Discos"; color: root.inkText
+                                    font.pixelSize: 18; font.bold: true; font.family: "Sans Serif"
+                                }
+                                Item { Layout.fillWidth: true }
+                                Rectangle {
+                                    Layout.preferredWidth: 180; Layout.preferredHeight: 38; radius: 16
+                                    color: "#283044"; border.color: root.cardBorder; border.width: 1
+                                    Text {
+                                        anchors.centerIn: parent; text: "Actualizar discos"
+                                        color: root.inkText; font.pixelSize: 13; font.bold: true
+                                        font.family: "Sans Serif"
+                                    }
+                                    MouseArea {
+                                        id: storageRefreshMouse
+                                        anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.refreshStorageDevices()
+                                    }
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.homeStorageText; color: root.subText
+                                font.pixelSize: 12; font.family: "Sans Serif"
+                                elide: Text.ElideRight; maximumLineCount: 1
+                            }
+                            Item {
+                                Layout.fillWidth: true; Layout.preferredHeight: 150
+                                ListView {
+                                    id: storageDevicesList
+                                    anchors.fill: parent
+                                    clip: true
+                                    model: storageDevicesModel
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 12; minimumSize: 0.18; anchors.right: parent.right; anchors.rightMargin: 2; background: Rectangle { implicitWidth: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitWidth: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
+                                    delegate: Rectangle {
+                                        width: parent.width; height: 44; radius: 12
+                                        color: "transparent"
+                                        Text {
+                                            anchors.left: parent.left; anchors.right: parent.right
+                                            anchors.leftMargin: 10; anchors.rightMargin: 76
+                                            anchors.top: parent.top; anchors.bottom: parent.bottom
+                                            verticalAlignment: Text.AlignVCenter
+                                            text: name + " · " + size + " · " + mount
+                                            color: root.inkText; font.pixelSize: 13; font.family: "Sans Serif"
+                                            elide: Text.ElideRight; maximumLineCount: 1
+                                        }
+                                        Rectangle {
+                                            anchors.right: parent.right; anchors.rightMargin: 8
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 62; height: 30; radius: 15
+                                            color: "#283044"; border.color: root.cardBorder; border.width: 1
+                                            Text {
+                                                anchors.centerIn: parent; text: "Abrir"
+                                                color: root.inkText; font.pixelSize: 12; font.bold: true
+                                                font.family: "Sans Serif"
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    if (mount !== "" && typeof bridge !== "undefined" && bridge
+                                                            && typeof bridge.openLocalFile === "function") {
+                                                        try { bridge.openLocalFile(mount); } catch (e) { }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: storageDevicesModel.count === 0
+                                    text: root.storageStatusText !== "" ? root.storageStatusText : "Sin discos montados detectados"
+                                    color: root.subText; font.pixelSize: 13; font.family: "Sans Serif"
                                 }
                             }
                         }
@@ -3964,6 +4647,7 @@ Window {
                     }
 
                     Item { Layout.fillHeight: true }
+                }
                 }
             }
 
@@ -4273,6 +4957,7 @@ Window {
                             Layout.preferredHeight: 220
                             cellWidth: 176; cellHeight: 112
                             clip: true
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 12; minimumSize: 0.18; anchors.right: parent.right; anchors.rightMargin: 2; background: Rectangle { implicitWidth: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitWidth: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
                             model: root.persWallpapers
                             delegate: Item {
                                 width: 176; height: 112
@@ -4380,7 +5065,7 @@ Window {
                     clip: true
                     contentHeight: iaColumn.implicitHeight
                     boundsBehavior: Flickable.StopAtBounds
-                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 12; minimumSize: 0.18; anchors.right: parent.right; anchors.rightMargin: 2; background: Rectangle { implicitWidth: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitWidth: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
 
                 ColumnLayout {
                     id: iaColumn
@@ -4483,6 +5168,7 @@ Window {
                             anchors.fill: parent; anchors.margins: 10
                             contentHeight: iaDiffTextItem.height
                             clip: true
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 12; minimumSize: 0.18; anchors.right: parent.right; anchors.rightMargin: 2; background: Rectangle { implicitWidth: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitWidth: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
                             Text {
                                 id: iaDiffTextItem
                                 width: parent.width
@@ -4834,9 +5520,13 @@ Window {
                 if (mode === "tv") {
                     root.page = "apps";
                     if (!root.tvMode) root.toggleTv();
+                    Qt.callLater(function(){ root.enterHomeFullscreen(); });
+                    finishGeomTimer.restart();
                 } else if (mode === "fusion") {
                     root.page = "inicio";
                     if (!root.tvMode) root.toggleTv();
+                    Qt.callLater(function(){ root.enterHomeFullscreen(); });
+                    finishGeomTimer.restart();
                 } else {
                     Qt.quit();
                 }

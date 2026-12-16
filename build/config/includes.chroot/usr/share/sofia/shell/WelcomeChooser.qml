@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import QtQuick.Controls 2.15
 
 // WelcomeChooser (DESIGN SS12): first-entry decision surface.
 // Step 1 picks homeMode (tv|fusion|classic), step 2 picks a theme
@@ -343,6 +344,7 @@ Item {
                 orientation: ListView.Horizontal
                 spacing: 14
                 clip: true
+                ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded; height: 12; minimumSize: 0.18; anchors.bottom: parent.bottom; anchors.bottomMargin: 2; background: Rectangle { implicitHeight: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitHeight: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
                 model: welRoot.themesList
                 currentIndex: welRoot.selThemeIdx
                 boundsBehavior: Flickable.StopAtBounds

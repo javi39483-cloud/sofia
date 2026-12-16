@@ -738,6 +738,342 @@ public:
         updateWifi();
     }
 
+    // --- Bridge additions (settings pages): argv-only wrappers.
+    // Pipe-delimited list entries keep QML parsing trivial; any
+    // '|' inside a name is replaced with '/' before joining.
+
+    Q_INVOKABLE QStringList wifiNetworks() {
+        int rc = -1;
+        const QString out = runCapture(
+            QStringLiteral("nmcli"),
+            {QStringLiteral("-t"),
+             QStringLiteral("-f"),
+             QStringLiteral("IN-USE,SSID,SIGNAL,SECURITY"),
+             QStringLiteral("dev"), QStringLiteral("wifi"),
+             QStringLiteral("list"), QStringLiteral("--rescan"),
+             QStringLiteral("yes")},
+            rc, 25000);
+        QStringList result;
+        if (rc != 0 || out.isEmpty()) return result;
+        const QStringList lines = out.split(QLatin1Char('\n'));
+        for (const QString &line : lines) {
+            // Terse format: ':' separates fields, "\:" is a literal
+            // ':' inside a field (backslash escapes the next char).
+            QStringList fields;
+            QString cur;
+            for (int i = 0; i < line.length(); ++i) {
+                const QChar c = line.at(i);
+                if (c == QLatin1Char('\\') && i + 1 < line.length()) {
+                    cur += line.at(++i);
+                } else if (c == QLatin1Char(':')) {
+                    fields << cur;
+                    cur.clear();
+                } else {
+                    cur += c;
+                }
+            }
+            fields << cur;
+            if (fields.size() < 4) continue;
+            QString ssid = fields.at(1);
+            if (ssid.isEmpty()) continue;
+            ssid.replace(QLatin1Char('|'), QLatin1Char('/'));
+            result << ssid + QLatin1Char('|') + fields.at(2).trimmed()
+                   + QLatin1Char('|') + fields.at(3).trimmed()
+                   + QLatin1Char('|') + fields.at(0).trimmed();
+        }
+        return result;
+    }
+
+    Q_INVOKABLE bool connectWifi(const QString &ssid,
+                                 const QString &password) {
+        if (ssid.isEmpty()) return false;
+        QStringList args;
+        args << QStringLiteral("dev") << QStringLiteral("wifi")
+             << QStringLiteral("connect") << ssid;
+        if (!password.isEmpty())
+            args << QStringLiteral("password") << password;
+        int rc = -1;
+        runCapture(QStringLiteral("nmcli"), args, rc, 30000);
+        return rc == 0;
+    }
+
+    Q_INVOKABLE bool bluetoothPowered() {
+        int rc = -1;
+        const QString out = runCapture(QStringLiteral("bluetoothctl"),
+                                       {QStringLiteral("show")}, rc, 6000);
+        if (rc != 0) return false;
+        return out.contains(QStringLiteral("Powered: yes"));
+    }
+
+    Q_INVOKABLE void toggleBluetooth() {
+        int rc = -1;
+        if (bluetoothPowered()) {
+            runCapture(QStringLiteral("bluetoothctl"),
+                       {QStringLiteral("power"), QStringLiteral("off")},
+                       rc, 8000);
+        } else {
+            runCapture(QStringLiteral("rfkill"),
+                       {QStringLiteral("unblock"),
+                        QStringLiteral("bluetooth")},
+                       rc, 8000);
+            runCapture(QStringLiteral("bluetoothctl"),
+                       {QStringLiteral("power"), QStringLiteral("on")},
+                       rc, 8000);
+        }
+    }
+
+    Q_INVOKABLE QStringList bluetoothDevices() {
+        int rc = -1;
+        runCapture(QStringLiteral("bluetoothctl"),
+                   {QStringLiteral("--timeout"), QStringLiteral("10"),
+                    QStringLiteral("scan"), QStringLiteral("on")},
+                   rc, 15000);
+        static const QRegularExpression macRe(
+            QStringLiteral("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$"));
+        QStringList result;
+        QStringList seen;
+        const auto parseLines = [&](const QString &output) {
+            const QStringList lines = output.split(QLatin1Char('\n'));
+            for (const QString &line : lines) {
+                const QString t = line.trimmed();
+                if (!t.startsWith(QStringLiteral("Device "))) continue;
+                const QString rest = t.mid(7).trimmed();
+                const int sp = rest.indexOf(QLatin1Char(' '));
+                const QString mac = (sp < 0) ? rest : rest.left(sp);
+                const QString name =
+                    (sp < 0) ? QString() : rest.mid(sp + 1).trimmed();
+                if (!macRe.match(mac).hasMatch()) continue;
+                if (seen.contains(mac)) continue;
+                seen << mac;
+                QString nm = name;
+                nm.replace(QLatin1Char('|'), QLatin1Char('/'));
+                result << mac + QLatin1Char('|') + nm;
+            }
+        };
+        const QString paired = runCapture(
+            QStringLiteral("bluetoothctl"),
+            {QStringLiteral("devices"), QStringLiteral("Paired")},
+            rc, 8000);
+        parseLines(paired);
+        const QString devices = runCapture(QStringLiteral("bluetoothctl"),
+                                           {QStringLiteral("devices")},
+                                           rc, 8000);
+        parseLines(devices);
+        return result;
+    }
+
+    Q_INVOKABLE bool bluetoothConnect(const QString &mac) {
+        static const QRegularExpression macRe(
+            QStringLiteral("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$"));
+        if (!macRe.match(mac).hasMatch()) return false;
+        int rc = -1;
+        runCapture(QStringLiteral("bluetoothctl"),
+                   {QStringLiteral("trust"), mac}, rc, 8000);
+        runCapture(QStringLiteral("bluetoothctl"),
+                   {QStringLiteral("connect"), mac}, rc, 15000);
+        return rc == 0;
+    }
+
+    Q_INVOKABLE bool bluetoothDisconnect(const QString &mac) {
+        static const QRegularExpression macRe(
+            QStringLiteral("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$"));
+        if (!macRe.match(mac).hasMatch()) return false;
+        int rc = -1;
+        runCapture(QStringLiteral("bluetoothctl"),
+                   {QStringLiteral("disconnect"), mac}, rc, 8000);
+        return rc == 0;
+    }
+
+    Q_INVOKABLE QStringList audioSinks() {
+        int rc = -1;
+        const QString out = runCapture(
+            QStringLiteral("pactl"),
+            {QStringLiteral("list"), QStringLiteral("short"),
+             QStringLiteral("sinks")},
+            rc, 6000);
+        int rc2 = -1;
+        const QString def = runCapture(QStringLiteral("pactl"),
+                                       {QStringLiteral("get-default-sink")},
+                                       rc2, 6000);
+        QString defName = (rc2 == 0) ? def.trimmed() : QString();
+        defName.replace(QLatin1Char('|'), QLatin1Char('/'));
+        QStringList result;
+        const QStringList lines = out.split(QLatin1Char('\n'));
+        for (const QString &line : lines) {
+            const QStringList parts = line.split(QLatin1Char('\t'));
+            if (parts.size() < 2) continue;
+            QString name = parts.at(1).trimmed();
+            if (name.isEmpty()) continue;
+            name.replace(QLatin1Char('|'), QLatin1Char('/'));
+            result << name + QLatin1Char('|')
+                   + ((name == defName) ? QStringLiteral("1")
+                                        : QStringLiteral("0"));
+        }
+        return result;
+    }
+
+    Q_INVOKABLE QStringList audioSources() {
+        int rc = -1;
+        const QString out = runCapture(
+            QStringLiteral("pactl"),
+            {QStringLiteral("list"), QStringLiteral("short"),
+             QStringLiteral("sources")},
+            rc, 6000);
+        int rc2 = -1;
+        const QString def = runCapture(QStringLiteral("pactl"),
+                                       {QStringLiteral("get-default-source")},
+                                       rc2, 6000);
+        QString defName = (rc2 == 0) ? def.trimmed() : QString();
+        defName.replace(QLatin1Char('|'), QLatin1Char('/'));
+        QStringList result;
+        const QStringList lines = out.split(QLatin1Char('\n'));
+        for (const QString &line : lines) {
+            const QStringList parts = line.split(QLatin1Char('\t'));
+            if (parts.size() < 2) continue;
+            QString name = parts.at(1).trimmed();
+            if (name.isEmpty()) continue;
+            if (name.endsWith(QStringLiteral(".monitor"))) continue;
+            name.replace(QLatin1Char('|'), QLatin1Char('/'));
+            result << name + QLatin1Char('|')
+                   + ((name == defName) ? QStringLiteral("1")
+                                        : QStringLiteral("0"));
+        }
+        return result;
+    }
+
+    Q_INVOKABLE bool setAudioSink(const QString &name) {
+        if (name.isEmpty() || name.contains(QLatin1Char('\n'))
+            || name.contains(QLatin1Char('\r')))
+            return false;
+        int rc = -1;
+        runCapture(QStringLiteral("pactl"),
+                   {QStringLiteral("set-default-sink"), name}, rc, 6000);
+        return rc == 0;
+    }
+
+    Q_INVOKABLE bool setAudioSource(const QString &name) {
+        if (name.isEmpty() || name.contains(QLatin1Char('\n'))
+            || name.contains(QLatin1Char('\r')))
+            return false;
+        int rc = -1;
+        runCapture(QStringLiteral("pactl"),
+                   {QStringLiteral("set-default-source"), name}, rc, 6000);
+        return rc == 0;
+    }
+
+    Q_INVOKABLE QString storageDevices() {
+        int rc = -1;
+        const QString out = runCapture(
+            QStringLiteral("lsblk"),
+            {QStringLiteral("-J"), QStringLiteral("-o"),
+             QStringLiteral("NAME,SIZE,TYPE,MOUNTPOINT,FSTYPE")},
+            rc, 8000);
+        if (rc != 0 || out.isEmpty()) return QStringLiteral("[]");
+        const QJsonDocument doc = QJsonDocument::fromJson(out.toUtf8());
+        if (!doc.isObject()) return QStringLiteral("[]");
+        const QJsonArray top =
+            doc.object().value(QStringLiteral("blockdevices")).toArray();
+        if (top.isEmpty()) return QStringLiteral("[]");
+        QJsonArray arr;
+        QList<QJsonObject> stack;
+        for (int i = top.size() - 1; i >= 0; --i)
+            stack.append(top.at(i).toObject());
+        while (!stack.isEmpty()) {
+            const QJsonObject o = stack.takeLast();
+            QString mount = o.value(QStringLiteral("mountpoint")).toString();
+            if (mount.isEmpty()) {
+                const QJsonArray mps =
+                    o.value(QStringLiteral("mountpoints")).toArray();
+                for (const QJsonValue &mv : mps) {
+                    const QString mp = mv.toString();
+                    if (!mp.isEmpty()) {
+                        mount = mp;
+                        break;
+                    }
+                }
+            }
+            const QString fstype =
+                o.value(QStringLiteral("fstype")).toString();
+            if (!mount.isEmpty() && mount.startsWith(QLatin1Char('/'))
+                && fstype != QStringLiteral("squashfs")
+                && !mount.startsWith(QStringLiteral("/snap"))) {
+                const QJsonValue sv = o.value(QStringLiteral("size"));
+                const QString sizeStr =
+                    sv.isString()
+                        ? sv.toString()
+                        : (sv.isDouble() ? QString::number(sv.toDouble())
+                                         : QString());
+                QJsonObject e;
+                e.insert(QStringLiteral("name"),
+                         o.value(QStringLiteral("name")).toString());
+                e.insert(QStringLiteral("size"), sizeStr);
+                e.insert(QStringLiteral("type"),
+                         o.value(QStringLiteral("type")).toString());
+                e.insert(QStringLiteral("mount"), mount);
+                e.insert(QStringLiteral("fstype"), fstype);
+                arr.append(e);
+            }
+            const QJsonArray children =
+                o.value(QStringLiteral("children")).toArray();
+            for (int i = children.size() - 1; i >= 0; --i)
+                stack.append(children.at(i).toObject());
+        }
+        return jsonCompact(QJsonDocument(arr));
+    }
+
+    Q_INVOKABLE QString weatherNow(const QString &city) {
+        const QString cityArg =
+            city.isEmpty() ? QStringLiteral("auto") : city;
+        const QString script = QStringLiteral(
+            "import sys,json,urllib.request,urllib.parse\n"
+            "try:\n"
+            " city=sys.argv[1] if len(sys.argv)>1 else 'auto'\n"
+            " if not city:\n"
+            "  city='auto'\n"
+            " url='https://wttr.in/'+urllib.parse.quote(city)+'?format=j1'\n"
+            " req=urllib.request.Request(url,headers={'User-Agent':'SofiaShell/1.0'})\n"
+            " with urllib.request.urlopen(req,timeout=12) as r:\n"
+            "  data=json.loads(r.read().decode('utf-8'))\n"
+            " cc=data['current_condition'][0]\n"
+            " area=data['nearest_area'][0]['areaName'][0]['value']\n"
+            " out={'ok':True,'temp':str(cc.get('temp_C','')),'feels':str(cc.get('FeelsLikeC','')),'humidity':str(cc.get('humidity','')),'desc':cc['weatherDesc'][0]['value'],'area':area}\n"
+            " print(json.dumps(out,ensure_ascii=False,separators=(',',':')))\n"
+            "except Exception:\n"
+            " print(json.dumps({'ok':False,'error':'sin datos'},ensure_ascii=False,separators=(',',':')))\n");
+        int rc = -1;
+        const QString out = runCapture(
+            QStringLiteral("python3"),
+            {QStringLiteral("-c"), script, cityArg}, rc, 20000);
+        if (out.startsWith(QLatin1Char('{'))) return out;
+        return QStringLiteral("{\"ok\":false,\"error\":\"sin datos\"}");
+    }
+
+    Q_INVOKABLE QString prefValue(const QString &key) {
+        const QJsonObject o = readPrefObject();
+        if (!o.contains(key)) return QString();
+        const QJsonValue v = o.value(key);
+        if (v.isString()) return v.toString();
+        if (v.isBool()) return v.toBool() ? QStringLiteral("true")
+                                          : QStringLiteral("false");
+        if (v.isDouble()) return QString::number(v.toDouble());
+        return QString();
+    }
+
+    Q_INVOKABLE bool setPrefValue(const QString &key,
+                                  const QString &value) {
+        static const QRegularExpression keyRe(
+            QStringLiteral("^[a-zA-Z0-9_]+$"));
+        if (key.isEmpty() || !keyRe.match(key).hasMatch()) return false;
+        QJsonObject o = readPrefObject();
+        o.insert(key, value);
+        return writePrefObject(o);
+    }
+
+    Q_INVOKABLE bool openPrinters() {
+        return QDesktopServices::openUrl(
+            QUrl(QStringLiteral("http://localhost:631/admin")));
+    }
+
     // --- Desktop tab ("Escritorio") + Ejecución: narrow argv-only
     // helpers. Every path is home-confined (resolveUnderHome),
     // names are sanitized to a single path component, collisions

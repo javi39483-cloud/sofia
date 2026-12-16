@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import QtQuick.Controls 2.15
 
 // AppLibraryView: auto clusters by category (DESIGN SS2/SS4).
 // Deterministic keyword rules over the apps model categories/id/
@@ -90,6 +91,7 @@ Item {
         clip: true
         contentHeight: libColumn.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 12; minimumSize: 0.18; anchors.right: parent.right; anchors.rightMargin: 2; background: Rectangle { implicitWidth: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitWidth: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
 
         Column {
             id: libColumn

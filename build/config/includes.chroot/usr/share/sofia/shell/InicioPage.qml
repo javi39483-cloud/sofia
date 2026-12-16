@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 
 // InicioPage: the fusion home surface (DESIGN SS3/SS6). Layout top
@@ -46,6 +47,8 @@ Item {
     property bool mediaWidgetVisible: true
     property string appliedThemeId: "amanecer-sofia"
     property string appliedThemeName: "Amanecer SofIA"
+    property string weatherCity: "Buenos Aires"
+    property string weatherText: "Clima: sin datos"
 
     property string view: "grid"
     property int pageIdx: 0
@@ -78,6 +81,30 @@ Item {
 
     function displayOf(a) {
         return (a.name_es && a.name_es !== "") ? a.name_es : (a.name || "")
+    }
+
+    function refreshWeather() {
+        if (typeof bridge === "undefined" || !bridge
+                || typeof bridge.weatherNow !== "function") {
+            weatherText = "Clima: sin datos";
+            return;
+        }
+        try {
+            var r = JSON.parse(bridge.weatherNow(weatherCity));
+            if (r && r.ok)
+                weatherText = r.area + ": " + r.temp + "° (sensación " + r.feels + "°) " + r.desc + " · Humedad " + r.humidity + "%";
+            else
+                weatherText = "Clima: sin datos";
+        } catch (e) { weatherText = "Clima: sin datos"; }
+    }
+
+    function saveWeather() {
+        if (weatherCityField.text !== "") weatherCity = weatherCityField.text;
+        if (typeof bridge !== "undefined" && bridge
+                && typeof bridge.setPrefValue === "function") {
+            try { bridge.setPrefValue("weatherCity", weatherCity); } catch (e) { }
+        }
+        refreshWeather();
     }
 
     function tileColorFor(a) {
@@ -262,6 +289,20 @@ Item {
     Component.onCompleted: {
         rebuildPages()
         buildDock()
+        if (typeof bridge !== "undefined" && bridge
+                && typeof bridge.prefValue === "function") {
+            try {
+                var wc = bridge.prefValue("weatherCity");
+                if (wc) weatherCity = wc;
+            } catch (e) { }
+        }
+        weatherCityField.text = weatherCity
+        refreshWeather()
+    }
+
+    Timer {
+        interval: 30 * 60 * 1000; running: true; repeat: true
+        onTriggered: homeRoot.refreshWeather()
     }
 
     // ---- Background: flat gradient always; wallpaper image only
@@ -327,10 +368,46 @@ Item {
                     font.family: "Sans Serif"
                 }
                 Text {
-                    text: "Clima: sin datos"
+                    text: homeRoot.weatherText
                     color: "#B8C2D9"
                     font.pixelSize: 12
                     font.family: "Sans Serif"
+                    elide: Text.ElideRight; maximumLineCount: 1
+                }
+                RowLayout {
+                    spacing: 6
+                    Rectangle {
+                        Layout.preferredWidth: 180; Layout.preferredHeight: 30; radius: 10
+                        color: "#1B2436"
+                        border.color: "#2B364E"; border.width: 1
+                        TextField {
+                            id: weatherCityField
+                            anchors.fill: parent
+                            anchors.leftMargin: 10; anchors.rightMargin: 10
+                            verticalAlignment: Text.AlignVCenter
+                            background: Rectangle { color: "transparent" }
+                            color: "white"; font.pixelSize: 12; font.family: "Sans Serif"
+                            placeholderText: "Ciudad para el clima"
+                            placeholderTextColor: "#8FA0BE"
+                            selectByMouse: true
+                            onAccepted: homeRoot.saveWeather()
+                        }
+                    }
+                    Rectangle {
+                        Layout.preferredWidth: 76; Layout.preferredHeight: 30; radius: 10
+                        color: "#283044"
+                        border.color: "#2B364E"; border.width: 1
+                        Text {
+                            anchors.centerIn: parent; text: "Guardar"
+                            color: "white"; font.pixelSize: 12; font.bold: true
+                            font.family: "Sans Serif"
+                        }
+                        MouseArea {
+                            anchors.fill: parent; hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: homeRoot.saveWeather()
+                        }
+                    }
                 }
             }
 
@@ -558,6 +635,7 @@ Item {
                 orientation: ListView.Horizontal
                 spacing: 0
                 clip: true
+                ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded; height: 12; minimumSize: 0.18; anchors.bottom: parent.bottom; anchors.bottomMargin: 2; background: Rectangle { implicitHeight: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitHeight: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
                 snapMode: ListView.SnapOneItem
                 boundsBehavior: Flickable.StopAtBounds
                 model: homeRoot.pages
@@ -652,6 +730,7 @@ Item {
                         orientation: ListView.Horizontal
                         spacing: 14
                         clip: true
+                        ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded; height: 12; minimumSize: 0.18; anchors.bottom: parent.bottom; anchors.bottomMargin: 2; background: Rectangle { implicitHeight: 12; radius: 6; color: "#1B2436" } contentItem: Rectangle { implicitHeight: 8; radius: 4; color: parent.pressed ? "#FFFFFF" : "#5A6E96" } }
                         boundsBehavior: Flickable.StopAtBounds
                         model: homeRoot.themesList
                         currentIndex: homeRoot.themeIdx
