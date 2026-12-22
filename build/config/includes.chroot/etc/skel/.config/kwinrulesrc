@@ -1,0 +1,15 @@
+[1]
+Description=Sofia phone frame (Waydroid/Weston)
+title=Weston Compositor
+titlematch=2
+fullscreen=false
+fullscreenrule=1
+keepabove=false
+keepaboverule=1
+
+[2]
+Description=Sofia utilities never session-restore
+wmclass=sofia.*
+wmclassmatch=3
+skipsessionrestore=true
+skipsessionrestoreRule=true

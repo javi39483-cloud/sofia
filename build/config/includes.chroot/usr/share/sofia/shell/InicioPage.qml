@@ -305,6 +305,25 @@ Item {
         onTriggered: homeRoot.refreshWeather()
     }
 
+    // Mouse wheel pages the app grid (live-demo defect 2026-12-15:
+    // "no baja en la pantalla principal" — the paged grid had no
+    // wheel affordance at all). NoButton MouseArea sits behind the
+    // tiles; unaccepted wheel events propagate up to it.
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.NoButton
+        onWheel: {
+            if (homeRoot.view !== "grid" || homeRoot.pages.length === 0)
+                return;
+            if (wheel.angleDelta.y < 0)
+                homeRoot.pageIdx = Math.min(homeRoot.pages.length - 1,
+                                            homeRoot.pageIdx + 1);
+            else if (wheel.angleDelta.y > 0)
+                homeRoot.pageIdx = Math.max(0, homeRoot.pageIdx - 1);
+            wheel.accepted = true;
+        }
+    }
+
     // ---- Background: flat gradient always; wallpaper image only
     // above Basic (DESIGN SS8: Basic keeps a static gradient). ----
     Rectangle {

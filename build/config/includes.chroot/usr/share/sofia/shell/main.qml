@@ -847,6 +847,21 @@ Window {
         // geometry + bar at the physical bottom once mapped;
         // client moves after map are honored (wmctrl -e proof).
         homeGeomTimer.restart();
+        // Force a repaint with a 1px geometry wobble: on the
+        // XRender/llvmpipe stack the fullscreen transition can
+        // leave the window painted black in the scanout (no damage
+        // generated for the resized area — live-demo defect
+        // 2026-12-15/16: screen stayed black in the QEMU GTK
+        // window while wmctrl/monitor captures showed content).
+        // Resizing away and back generates the missing damage.
+        Qt.callLater(function() {
+            if (!root.tvMode) return;
+            root.setGeometry(0, 0, Screen.width - 1, Screen.height - 1);
+            Qt.callLater(function() {
+                if (root.tvMode)
+                    root.setGeometry(0, 0, Screen.width, Screen.height);
+            });
+        });
     }
 
     Timer {
@@ -2679,6 +2694,8 @@ Window {
             focus: true
             Keys.onUpPressed: root.moveFocus(0, -1)
             Keys.onDownPressed: root.moveFocus(0, 1)
+            Keys.onPageDownPressed: { for (var pd = 0; pd < 5; pd++) root.moveFocus(0, 1); }
+            Keys.onPageUpPressed: { for (var pu = 0; pu < 5; pu++) root.moveFocus(0, -1); }
             Keys.onLeftPressed: root.moveFocus(-1, 0)
             Keys.onRightPressed: root.moveFocus(1, 0)
             Keys.onReturnPressed: root.openFocused()

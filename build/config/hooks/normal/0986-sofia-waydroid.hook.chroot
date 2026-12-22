@@ -24,10 +24,10 @@
 # the shipped image (no sources.list.d entry is left behind).
 #
 # Pinned set (repo.waydro.id bookworm, amd64):
-#   waydroid        1.6.3     230680 B  38ef77ff032d4ddcb0708fbf5e3a61a79348b909e06d461b64b2497f3fd0e4a9
+#   waydroid        1.6.3     230688 B  402c11f631e72907837bbc6319b592bb252d86747cdf54caac0af17c91d4a9b2
 #   libgbinder      1.1.45     56212 B  12440ac264c39bc4047f07d1834b90b867e34af1aef7e0398fc9da7267509c51
 #   libglibutil     1.0.80     28336 B  fc2be872c28d975dd02bd326a2bf4a67841886558a5e0092f2d138adab74922f
-#   python3-gbinder 1.3.1     126336 B  4f03b8f7005f66956f49c64b030d603c97a4b305d6c5b66e61f4fffee89efeb2
+#   python3-gbinder 1.3.1     126540 B  82d8d81c81486fe99e63d12d9c62901f5c5d8a86346e66563f621f6ef4a359ff
 # (python3-gbinder 1.3.1 requires python3 << 3.12 — bookworm ships
 # 3.11, OK.) Android system/vendor IMAGES are NOT baked in: the
 # user's first APK install downloads the official vanilla
@@ -36,10 +36,10 @@ set -eu
 
 BASE_URL="https://repo.waydro.id/dists/bookworm"
 DEBS="
-waydroid_1.6.3_all.deb 38ef77ff032d4ddcb0708fbf5e3a61a79348b909e06d461b64b2497f3fd0e4a9
+waydroid_1.6.3_all.deb 402c11f631e72907837bbc6319b592bb252d86747cdf54caac0af17c91d4a9b2
 libgbinder_1.1.45_amd64.deb 12440ac264c39bc4047f07d1834b90b867e34af1aef7e0398fc9da7267509c51
 libglibutil_1.0.80_amd64.deb fc2be872c28d975dd02bd326a2bf4a67841886558a5e0092f2d138adab74922f
-python3-gbinder_1.3.1_amd64.deb 4f03b8f7005f66956f49c64b030d603c97a4b305d6c5b66e61f4fffee89efeb2
+python3-gbinder_1.3.1_amd64.deb 82d8d81c81486fe99e63d12d9c62901f5c5d8a86346e66563f621f6ef4a359ff
 "
 
 for f in /usr/local/bin/sofia-apk-install /usr/local/bin/sofia-waydroid-start \
