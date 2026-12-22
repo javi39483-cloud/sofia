@@ -6977,3 +6977,9 @@ recuadro mínimo dentro de la interfaz. Implementación:
 - Pines Waydroid: repo.waydro.id regenero waydroid_1.6.3_all.deb y python3-gbinder_1.3.1_amd64.deb (misma version, bytes nuevos); SHA actualizados tras descarga doble verificada (402c11f6... y 82d8d81c...).
 - ISO intento33: 1549615104 bytes, sha256 b31385b4026f2cf688cd7f247d3e2657b92f437fecec8223ad4462eec2b66ce5. verificar_v1 V1 OK. Respaldos ISO anteriores eliminados a pedido del usuario (quedo solo genesis.iso; liberados 121 GB en E: y ~8 GB en C: tras trim).
 - Demo capasM5 abierta para retest del usuario sobre intento33.
+
+### Verificacion post-intento33 (2026-12-22)
+
+- capasT (boot nodisp, ISO33): escritorio CLASICO intacto - captura interna con wallpaper SofIA, panel Plasma, iconos y widgets; wmctrl solo panel Plasma (sin ventana sofia-shell, correcto en clasico); journal sin errores QML de la Shell (solo warnings de widgets estandar de Plasma). => La ISO33 arranca bien: NO hay regresion de escritorio.
+- Demo GTK (capasM5-M7): la ventana QEMU en WSLg aparece en blanco/negro aunque el guest renderiza (screendump interno OK); con GDK_GL=disable y LIBGL_ALWAYS_SOFTWARE=1 sigue igual. Es un problema del stack WSLg de la maquina de desarrollo, no de la ISO. Sin mas intentos de ventana para no interrumpir al usuario.
+- Conclusion: los 5 fixes estan construidos en la ISO33 y el sistema arranca; la prueba interactiva de esos 5 puntos queda para hardware real (o cuando WSLg vuelva a dibujar).
